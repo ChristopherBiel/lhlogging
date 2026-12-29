@@ -1,11 +1,13 @@
 """dashboard/app.py itself, with stand-ins for Flask and the database: what the
-Schedule makes of the plan and of what ADS-B saw.
+Schedule makes of the plan and of what ADS-B saw, and when an aircraft page
+says its tail last flew.
 
     python3 -m unittest discover tests
 """
 import importlib.util
 import os
 import re
+import sqlite3
 import sys
 import types
 import unittest
@@ -193,6 +195,60 @@ class Schedule(unittest.TestCase):
             [seen("DLH9913", "KLAX", "KSBD", "12-28 16:00", "12-28 16:26"),
              seen("DLH9866", "EDDF", "UNKN", "12-28 20:00", "12-29 06:58")])
         self.assertEqual(extra, [("DLH9913", "LAX", "KSBD"), ("DLH9866", "FRA", "?")])
+
+
+class LastFlown(unittest.TestCase):
+    """The leg layer knows the fleets that are read; ADS-B knows every tail."""
+
+    def status(self, legs=None, flights=(), position=None, reg="D-AIXL"):
+        db = sqlite3.connect(":memory:")
+        db.create_function("btrim", 1, lambda s: s and s.strip())
+        db.execute("CREATE TABLE flights (icao24, callsign, departure_airport_icao, arrival_airport_icao,"
+                   " first_seen, last_seen, duration_minutes)")
+        db.executemany("INSERT INTO flights VALUES ('3c670c',?,?,?,?,?,?)", flights)
+
+        def q(conn, sql, params=None):
+            if "FROM flights" in sql:
+                got = db.execute(sql.replace("%s", "?"), params).fetchall()
+                return [(datetime.fromisoformat(r[0]),) for r in got]
+            if "FROM aircraft WHERE" in sql:
+                return [("3c670c", "A359", "A350-941", True, None, None)]
+            return []
+
+        stats = types.SimpleNamespace(last_flown={reg: legs} if legs else {}, tail_type={})
+        with mock.patch.multiple(app, _q=q, datetime=_Now, _db=lambda: types.SimpleNamespace(close=db.close),
+                                 _booking_model=lambda conn: (stats, []), _aircraft_has_serial=lambda conn: True,
+                                 _upcoming_legs=lambda conn, **kw: [], _adsb_last_seen=lambda conn, icao24: position,
+                                 _cabin_configs=lambda conn: {}, _tail_subtypes=lambda conn: {},
+                                 _allegris_tails=lambda conn: frozenset(), _airframe_photo=lambda reg, ftype: None):
+            return app.api_airframe(reg)["status"]
+
+    @staticmethod
+    def flight(callsign, dep, arr, days_ago, minutes):
+        end = NOW - timedelta(days=days_ago)
+        return (callsign, dep, arr, (end - timedelta(minutes=minutes)).isoformat(), end.isoformat(), minutes)
+
+    def test_a_fleet_that_is_not_read(self):
+        flown = [self.flight("DLH521", "MMMX", "EDDM", 0.2, 640)]
+        self.assertEqual(self.status(NOW - timedelta(days=16), flown)["idle_days"], 0.2)
+        self.assertEqual(self.status(None, flown)["idle_days"], 0.2)
+
+    def test_the_newer_of_the_two(self):
+        self.assertEqual(self.status(NOW - timedelta(days=1), [self.flight("DLH520", "EDDM", "MMMX", 2, 700)])
+                         ["idle_days"], 1.0)
+
+    def test_in_the_air_now(self):
+        up = {"at": (NOW - timedelta(minutes=2)).isoformat(), "on_ground": False}
+        self.assertEqual(self.status(NOW - timedelta(days=16), position=up)["idle_days"], 0.0)
+        down = dict(up, on_ground=True)
+        self.assertEqual(self.status(NOW - timedelta(days=16), position=down)["idle_days"], 16.0)
+
+    def test_what_a_parked_aircraft_leaves_in_the_log_is_no_flight(self):
+        ferry = self.flight("DLH9913", "KLAX", "KSBD", 11.6, 26)
+        ghosts = [self.flight("  ", None, "UNKN", 1, 334), self.flight("AZE599", None, "UNKN", 2, 200),
+                  self.flight("DLH9913", "KSBD", "KSBD", 3, 4)]
+        self.assertEqual(self.status(None, ghosts + [ferry])["idle_days"], 11.6)
+        self.assertIsNone(self.status(None, ghosts)["idle_days"])
 
 
 if __name__ == "__main__":

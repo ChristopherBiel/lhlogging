@@ -2586,6 +2586,20 @@ def _adsb_last_seen(conn, icao24):
             "airport_icao": near, "airport": _icao_to_iata(near) if near else None}
 
 
+def _adsb_last_flew(conn, icao24):
+    """The end of the tail's latest flight in the ADS-B log, ferry flights
+    included; None without one. What a parked aircraft's transponder leaves
+    there has no callsign, no airport at either end, or lasts a few minutes."""
+    return _q1(conn, """
+        SELECT last_seen FROM flights
+        WHERE icao24 = %s AND duration_minutes >= 20
+          AND NULLIF(btrim(callsign), '') IS NOT NULL
+          AND (NULLIF(btrim(departure_airport_icao), 'UNKN') IS NOT NULL
+               OR NULLIF(btrim(arrival_airport_icao), 'UNKN') IS NOT NULL)
+        ORDER BY first_seen DESC LIMIT 1
+    """, (icao24,))
+
+
 @app.route("/api/airframe/<reg>")
 def api_airframe(reg):
     reg = reg.strip().upper()
@@ -2625,6 +2639,7 @@ def api_airframe(reg):
         """)
         upcoming = _upcoming_legs(conn, reg=reg, types=None)
         seen = _adsb_last_seen(conn, ac[0][0].strip()) if ac else None
+        flew = _adsb_last_flew(conn, ac[0][0].strip()) if ac else None
         cabins = _cabin_configs(conn)
         subs = _tail_subtypes(conn)
         alleg = _allegris_tails(conn)
@@ -2657,7 +2672,12 @@ def api_airframe(reg):
                     "dep": leg["dep"], "arr": leg["arr"], "via": booking_model.stops(leg),
                     "dep_sched": leg["dep_local"].isoformat() if leg["dep_local"] else None,
                     "hold": _hold_chip(res)})
-    idle = booking_model.idle_days(stats, reg)
+    # When it last flew. The leg layer knows only the fleets that are read
+    # (_SCHEDULE_TYPES) and their scheduled flights; ADS-B follows every tail.
+    known = [t for t in (stats.last_flown.get(reg), flew,
+                         datetime.fromisoformat(seen["at"]) if seen and not seen["on_ground"] else None)
+             if t]
+    last = max(known) if known else None
     return jsonify({
         "reg": reg,
         "type": _CANON_SHORT.get(ftype, ftype), "type_code": ftype,
@@ -2678,8 +2698,8 @@ def api_airframe(reg):
         "amenities_seen": info[0][1].isoformat() if info else None,
         "variant": mine, "variants": len(variants),
         "cabin_history": leg_stats.cabin_spans(spans),
-        "status": {"last_flown": stats.last_flown[reg].isoformat() if reg in stats.last_flown else None,
-                   "idle_days": round(idle, 1) if idle is not None else None,
+        "status": {"last_flown": last.isoformat() if last else None,
+                   "idle_days": round((now - last).total_seconds() / 86400.0, 1) if last else None,
                    "adsb": seen},
         "routes": leg_stats.route_shares(window, reg),
         "window_weeks": booking_model.HISTORY_WEEKS,
