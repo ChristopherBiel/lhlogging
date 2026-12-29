@@ -10,10 +10,14 @@
 .collectors{ margin-top:var(--fp-space-5); }
 .collectors .c-name{ font-weight:var(--fp-heading-h3-weight); color:var(--fp-ctx-ink); white-space:nowrap; }
 .collectors .c-name .fp-chip{ margin-right:var(--fp-space-2); }
-.collectors .c-res{ font-family:var(--fp-font-mono); color:var(--fp-ctx-ink); white-space:nowrap; }
+/* a run that went wrong has its error here: a sentence, sometimes with a URL */
+.collectors .c-res{ font-family:var(--fp-font-mono); color:var(--fp-ctx-ink); overflow-wrap:anywhere; }
 .collectors .c-runs{ white-space:nowrap; }
 @media (max-width:1000px){ .collectors .wide{ display:none; } }
-@media (max-width:760px){ .collectors .c-res{ white-space:normal; } }
+@media (max-width:760px){
+  .collectors .c-name{ white-space:normal; }
+  .collectors .c-name .fp-chip{ display:block; inline-size:fit-content; margin-bottom:var(--fp-space-1); }
+}
 
 /* -- Reads: done is sage, gone wrong terracotta, planned grey -------------- */
 .plot .d0{ fill:var(--fp-sage-xl); }
