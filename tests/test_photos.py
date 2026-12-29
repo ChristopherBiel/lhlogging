@@ -135,6 +135,12 @@ class PickTest(unittest.TestCase):
         self.assertIsNone(photos.pick(files(page(1, "D-ABYR Boeing B747-230B Lufthansa LHR 31.1.87.jpg",
                                                  taken="2026-04-12")), "D-ABYR", "B748"))
 
+    def test_a_reused_registration_only_since_the_new_airframe(self):
+        old = page(1, "D-AIFA (10778574343).jpg", taken="2013-11-03")   # the A340, no type named
+        self.assertIsNone(photos.pick(files(old), "D-AIFA", "A35K"))
+        new = page(2, "D-AIFA Munich.jpg", taken="2026-12-03")
+        self.assertEqual(photos.pick(files(old, new), "D-AIFA", "A35K")["title"], "File:D-AIFA Munich.jpg")
+
     def test_a_found_file_must_name_registration_and_type(self):
         found = files(page(1, "D-ABQA (6192700242).jpg"),
                       page(2, "Lufthansa 787 at MUC.jpg", description="D-ABQA, Boeing 787-9"))

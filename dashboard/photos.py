@@ -19,7 +19,8 @@ searched by title. A registration is reused over the decades (D-ABYM was a
 (aircraft)" is the 747-200 of 1987), so no file may name another type than
 the tail's, and a found one must name the tail's own. Nothing taken before
 TAKEN_FROM either: those are scans, often of the older airframe (D-AIDA and
-D-AIDC were A310s in 1990). OVERRIDES fixes a pick by hand.
+D-AIDC were A310s in 1990); and nothing taken before a registration was
+REUSED by the airframe that carries it now. OVERRIDES fixes a pick by hand.
 
 Pure and stdlib-only: the tests run it without Flask or a database.
 """
@@ -46,6 +47,11 @@ SKIP_S = 86400      # a tail whose look-up failed waits this long, not the walk
 
 # reg -> "File:..." to show that file, or None for no Commons photo at all
 OVERRIDES = {}
+# reg -> the month a new airframe took over the registration: a photo taken
+# before it shows the one before (its category is full of them, and their
+# titles need not name a type). D-AIFA was an A340-300 until the A350-1000,
+# MSN 799, came in November 2026.
+REUSED = {"D-AIFA": "2026-11"}
 
 _FREE = re.compile(r"^(cc0|cc by(-sa)? \d(\.\d)?( [a-z]{2})?|public domain|no restrictions)$", re.I)
 _NOT_OUTSIDE = re.compile(
@@ -176,7 +182,8 @@ def pick(files, reg, ftype=None, trusted=True):
     """The photo to show, or None. Files of the tail's own category are
     trusted; anything else must name the registration and the type."""
     said = lambda c: c["title"] + " " + c["description"]
-    ok = [c for c in files if usable(c) and c["taken"] >= TAKEN_FROM
+    since = max(TAKEN_FROM, REUSED.get(reg, ""))
+    ok = [c for c in files if usable(c) and c["taken"] >= since
           and not names_other(said(c), ftype)]
     if not trusted:
         ok = [c for c in ok if names_reg(c["title"], reg) and names_family(said(c), ftype)]
