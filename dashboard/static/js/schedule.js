@@ -29,6 +29,8 @@ function legDisplay(dep,arr){                   // destination-led label: arrow 
   if(!dh&&ah) return {arrow:'\u2190', stn:dep};
   return {arrow:'\u2192', stn:arr||dep||'?'};
 }
+const seen = code => code || '?';               // an airport ADS-B did not see the flight at
+const flew = (a, cs=a.cs) => a.dep||a.arr ? seen(a.dep)+'\u2192'+seen(a.arr)+(cs?' ('+cs+')':'') : cs;
 const legByKey={};                              // num|fdate -> leg, so the modal can show the actual track
 
 async function init(){
@@ -132,10 +134,10 @@ async function init(){
           +(st==='planned' && l.pencilled?'\npencilled: past day 4, an early plan':'')
           +(st==='planned' && l.stale?'\nnot read for over 36 h':'');
         if(st==='deviation' && l.act){
-          title+='\n\u26a0 planned slot \u2014 tail actually flew '+l.act.dep+'\u2192'+l.act.arr;
+          title+='\n\u26a0 planned slot \u2014 tail actually flew '+flew(l.act,'');
         } else if(st==='tracked' && l.act){
           const dm=l.act.delta, ds=(dm>0?'+':'')+dm+'m';
-          title+='\n\u2713 tracked: '+l.act.dep+'\u2192'+l.act.arr+(l.act.cs?' ('+l.act.cs+')':'')+'  ['+ds+' vs plan]';
+          title+='\n\u2713 tracked: '+flew(l.act)+(dm==null?'':'  ['+ds+' vs plan]');
         } else if(st==='missing'){ title+='\n\u2014 no ADS-B track found yet'; }
       }
       if(l.num && l.fdate) legByKey[l.num+'|'+l.fdate+'|'+(l.seg||1)]=l;   // remember for the enriched modal
@@ -152,11 +154,11 @@ async function init(){
       if(st==='deviation' && l.act){
         const as=new Date(l.act.start).getTime(), ae=new Date(l.act.end).getTime();
         const al=Math.max(0,(as-t0)/range*100), ar=Math.min(100,(ae-t0)/range*100);
-        const aw=Math.max(0.5,ar-al), ad=legDisplay(l.act.dep,l.act.arr);
-        const at=a.reg+' actually flew\n'+l.act.dep+' \u2192 '+l.act.arr+(l.act.cs?' ('+l.act.cs+')':'')
+        const aw=Math.max(0.5,ar-al), ad=legDisplay(seen(l.act.dep),seen(l.act.arr));
+        const at=a.reg+' actually flew\n'+seen(l.act.dep)+' \u2192 '+seen(l.act.arr)+(l.act.cs?' ('+l.act.cs+')':'')
           +'\n'+fmt(l.act.start)+' \u2192 '+fmt(l.act.end)+'\n(planned '+l.fl+' '+l.dep+'\u2192'+l.arr+')';
         html+='<div class="gantt-flight '+tc+' st-actual clk" style="left:'+al+'%;width:'+aw+'%"'
-          +' data-cs="'+(l.act.cs||'')+'" data-dep="'+l.act.dep+'" data-arr="'+l.act.arr+'" data-start="'+l.act.start+'" data-end="'+l.act.end+'"'
+          +' data-cs="'+(l.act.cs||'')+'" data-dep="'+seen(l.act.dep)+'" data-arr="'+seen(l.act.arr)+'" data-start="'+l.act.start+'" data-end="'+l.act.end+'"'
           +' data-planfl="'+(l.fl||'')+'" data-plandep="'+l.dep+'" data-planarr="'+l.arr+'"'
           +' title="'+at.replace(/"/g,'&quot;')+'">'
           +'<span class="lbl">'+ad.arrow+' '+ad.stn+'</span></div>';

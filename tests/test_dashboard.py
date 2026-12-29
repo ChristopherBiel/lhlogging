@@ -1,0 +1,199 @@
+"""dashboard/app.py itself, with stand-ins for Flask and the database: what the
+Schedule makes of the plan and of what ADS-B saw.
+
+    python3 -m unittest discover tests
+"""
+import importlib.util
+import os
+import re
+import sys
+import types
+import unittest
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+DASH = Path(__file__).resolve().parent.parent / "dashboard"
+sys.path.insert(0, str(DASH))
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 29, 13, 0, tzinfo=UTC)          # 14:00 in Berlin
+
+
+class _Flask:
+    """Takes every route and hook, and hands the function back as it was."""
+
+    def __init__(self, *a, **kw):
+        self.static_folder = str(DASH / "static")
+
+    def after_request(self, fn):
+        return fn
+
+    def route(self, *a, **kw):
+        return lambda fn: fn
+
+    def add_url_rule(self, *a, **kw):
+        pass
+
+
+def _load():
+    """app.py as a module. By path, since the repository has an app/ too; with
+    its background threads off."""
+    flask = types.ModuleType("flask")
+    flask.Flask = _Flask
+    flask.jsonify = lambda payload: payload
+    flask.request = types.SimpleNamespace(args={})
+    flask.Response = flask.abort = flask.redirect = flask.send_from_directory = None
+    psycopg = types.ModuleType("psycopg")
+    psycopg.rows = types.ModuleType("psycopg.rows")
+    dotenv = types.ModuleType("dotenv")
+    dotenv.load_dotenv = lambda: None
+    spec = importlib.util.spec_from_file_location("dashboard_app", DASH / "app.py")
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {"flask": flask, "psycopg": psycopg, "psycopg.rows": psycopg.rows,
+                                       "dotenv": dotenv}), \
+            mock.patch.dict(os.environ, {"POSTGRES_USER": "u", "POSTGRES_PASSWORD": "p",
+                                         "DASHBOARD_REFRESHER": "0", "BOOK_MODEL_WARMER": "0"}):
+        spec.loader.exec_module(module)
+    return module
+
+
+app = _load()
+
+
+class _Now(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz)
+
+
+class _Today(date):
+    @classmethod
+    def today(cls):
+        return NOW.date()
+
+
+def at(text):
+    """'12-28 16:10' on the page's Frankfurt clock, which it keeps as fake UTC."""
+    return datetime.strptime("2026-" + text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+
+
+def plan(number, route, dep, arr, minutes, reg="D-ABYF", day=None):
+    """A planned flight, times on the clocks of its two airports."""
+    a, b = route.split("-")
+    dep = at(dep)
+    return (date.fromisoformat("2026-" + day) if day else dep.date(), "LH", number, reg, "B748", "3c4b26",
+            None, a, b, dep, at(arr), "ONTIME", None, None, "PT%dH%dM" % divmod(minutes, 60), None, NOW)
+
+
+def seen(callsign, dep, arr, first, last, reg="D-ABYF"):
+    """An ADS-B flight as logged, times on the Frankfurt clock (UTC + 1)."""
+    return (reg, callsign, dep, arr, at(first) - timedelta(hours=1), at(last) - timedelta(hours=1))
+
+
+class Schedule(unittest.TestCase):
+    def build(self, plans, flights):
+        """The page's legs as {flight: leg}, and its bars without a plan."""
+        def q(conn, sql, params=None):
+            if "to_regclass" in sql:
+                return [(True,)]
+            if "FROM flights f JOIN aircraft a" in sql:
+                return sorted(flights, key=lambda f: (f[0], f[4]))
+            if "COUNT(DISTINCT registration)" in sql:
+                return []
+            back = int(re.search(r"o\.flight_date >= CURRENT_DATE - (\d)", sql).group(1))
+            return [p for p in plans if p[0] >= NOW.date() - timedelta(days=back)]
+
+        with mock.patch.multiple(app, _q=q, datetime=_Now, date=_Today, _route_endpoints=lambda conn: {},
+                                 _allegris_tails=lambda conn: frozenset(), _cabin_configs=lambda conn: {}):
+            page = app._build_schedule(None)
+        legs = [leg for a in page["airframes"] for leg in a["legs"]]
+        return ({leg["fl"]: leg for leg in legs if leg["status"] != "extra"},
+                [(leg["fl"], leg["dep"], leg["arr"]) for leg in legs if leg["status"] == "extra"])
+
+    def test_shanghai_is_out_of_reception(self):
+        legs, extra = self.build(
+            [plan("728", "FRA-PVG", "12-28 15:10", "12-29 10:05", 715),
+             plan("729", "PVG-FRA", "12-29 11:55", "12-29 18:50", 835)],
+            [seen("DLH728", "EDDF", "UNKN", "12-28 16:03", "12-29 07:07"),
+             seen("DLH729", None, None, "12-29 07:07", "12-29 13:58")])
+        out, back = legs["LH728"], legs["LH729"]
+        self.assertEqual([out["status"], back["status"]], ["tracked", "tracked"])
+        self.assertEqual([out["act"][k] for k in ("dep", "arr", "delta")], ["FRA", None, 53])
+        # when it left Shanghai, nobody saw: no delay to tell
+        self.assertEqual([back["act"][k] for k in ("dep", "arr", "delta")], [None, None, None])
+        self.assertEqual(extra, [])
+
+    def test_home_from_shanghai(self):
+        legs, extra = self.build(
+            [plan("729", "PVG-FRA", "12-28 11:55", "12-28 18:50", 835)],
+            [seen("DLH729", None, "EDDF", "12-28 06:55", "12-28 18:39")])
+        self.assertEqual((legs["LH729"]["status"], legs["LH729"]["act"]["arr"]), ("tracked", "FRA"))
+        self.assertEqual(extra, [])
+
+    def test_a_flight_not_seen_leaving_needs_its_number(self):
+        legs, extra = self.build(
+            [plan("729", "PVG-FRA", "12-28 11:55", "12-28 18:50", 835)],
+            [seen("DLH8439", None, "EDDF", "12-28 07:02", "12-28 18:41")])
+        self.assertEqual(legs["LH729"]["status"], "missing")
+        self.assertEqual(extra, [])
+
+    def test_seen_at_both_ends(self):
+        flown = [seen("DLH456", "EDDF", "KLAX", "12-28 10:40", "12-28 21:50")]
+        legs, _ = self.build([plan("456", "FRA-LAX", "12-28 10:15", "12-28 13:10", 715)], flown)
+        self.assertEqual((legs["LH456"]["status"], legs["LH456"]["act"]["delta"]), ("tracked", 25))
+        legs, _ = self.build([plan("456", "FRA-SFO", "12-28 10:15", "12-28 13:10", 715)], flown)
+        self.assertEqual(legs["LH456"]["status"], "deviation")
+
+    def test_in_the_air_the_number_decides(self):
+        planned = [plan("430", "FRA-ORD", "12-29 10:50", "12-29 13:05", 555)]
+        legs, _ = self.build(planned, [seen("DLH430", "EDDF", None, "12-29 11:14", "12-29 13:58")])
+        self.assertEqual(legs["LH430"]["status"], "tracked")
+        legs, _ = self.build(planned, [seen("DLH462", "EDDF", None, "12-29 11:14", "12-29 13:58")])
+        self.assertEqual(legs["LH430"]["status"], "deviation")
+
+    def test_a_night_flight_home_belongs_to_the_day_it_left(self):
+        # flight date the 27th, left San Francisco in the evening, landed on the 28th
+        legs, extra = self.build(
+            [plan("459", "SFO-MUC", "12-27 21:40", "12-28 17:55", 675, day="12-27")],
+            [seen("DLH459", "KSFO", "EDDM", "12-28 07:11", "12-28 17:38")])
+        self.assertEqual(legs["LH459"]["status"], "tracked")
+        self.assertEqual(extra, [])
+
+    def test_a_leg_over_before_the_window_still_has_its_flight(self):
+        # LH572 was due before the 24 hours the page shows. ADS-B followed the
+        # aircraft at the gate in Johannesburg until the evening, and has it
+        # under the number of the flight before.
+        legs, extra = self.build(
+            [plan("572", "FRA-JNB", "12-27 22:05", "12-28 09:35", 630),
+             plan("573", "JNB-FRA", "12-28 20:00", "12-29 05:40", 640)],
+            [seen("DLH573", "EDDF", "FAOR", "12-27 22:41", "12-28 18:55"),
+             seen("DLH573", "FAOR", "EDDF", "12-28 18:57", "12-29 05:13")])
+        self.assertEqual({fl: leg["status"] for fl, leg in legs.items()}, {"LH573": "tracked"})
+        self.assertEqual(extra, [])
+
+    def test_a_leg_not_flown_leaves_its_neighbour_its_flight(self):
+        legs, extra = self.build(
+            [plan("431", "ORD-FRA", "12-28 15:20", "12-29 06:35", 495),
+             plan("457", "LAX-FRA", "12-28 14:50", "12-29 10:35", 645)],
+            [seen("DLH457", "KLAX", "EDDF", "12-28 23:59", "12-29 10:20")])
+        self.assertEqual([legs["LH431"]["status"], legs["LH457"]["status"]], ["missing", "tracked"])
+        self.assertEqual(extra, [])
+
+    def test_a_callsign_without_the_number_is_matched_by_time(self):
+        legs, extra = self.build(
+            [plan("430", "FRA-ORD", "12-28 10:50", "12-28 13:05", 555)],
+            [seen("DLH4YA", "EDDF", "KORD", "12-28 11:14", "12-28 20:02")])
+        self.assertEqual(legs["LH430"]["status"], "tracked")
+        self.assertEqual(extra, [])
+
+    def test_a_flight_nobody_planned(self):
+        _, extra = self.build(
+            [plan("430", "FRA-ORD", "12-29 22:50", "12-30 01:05", 555)],
+            [seen("DLH9913", "KLAX", "KSBD", "12-28 16:00", "12-28 16:26"),
+             seen("DLH9866", "EDDF", "UNKN", "12-28 20:00", "12-29 06:58")])
+        self.assertEqual(extra, [("DLH9913", "LAX", "KSBD"), ("DLH9866", "FRA", "?")])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1285,6 +1285,13 @@ def _icao_to_iata(code):
     return _ICAO_IATA.get(code, code)
 
 
+def _seen_at(icao):
+    """The airport ADS-B saw a flight leave or reach, as IATA; None where it did
+    not (stored as NULL or "UNKN": still airborne, or no reception there)."""
+    code = _icao_to_iata(icao)
+    return None if code in ("", "UNKN") else code
+
+
 def _route_endpoints(conn):
     """callsign -> {endpoint ICAOs} from flight_routes; {} if the table is absent
     (migration 004 not yet applied) so stitching degrades to a no-op."""
@@ -1885,7 +1892,9 @@ def _target_view(res):
 # layer's where that is newer: a return leg's look stands in for its outbound
 # (flightstatus/legs.py), which the collector mostly reads that way since
 # 2026-11-01. The type filter comes after the newest look, so a flight that
-# went to another type leaves the rows of this one.
+# went to another type leaves the rows of this one. Two days back, because a
+# night flight home lands a day after its flight date (LH459 from SFO) and the
+# page shows the last 24 hours.
 _SCHEDULE_SQL = """
     WITH latest AS (
         SELECT DISTINCT ON (o.flight_date, o.flight_number)
@@ -1895,7 +1904,7 @@ _SCHEDULE_SQL = """
             {segments} AS segments
         FROM flight_status_observations o
         WHERE o.found AND o.registration IS NOT NULL AND o.dep_scheduled IS NOT NULL
-          AND o.flight_date >= CURRENT_DATE - 1
+          AND o.flight_date >= CURRENT_DATE - 2
           AND o.flight_date <= CURRENT_DATE + %s
         ORDER BY o.flight_date, o.flight_number, o.observed_at DESC
     ), shown AS (
@@ -1922,6 +1931,43 @@ def _schedule_sql(conn):
               " AND l.flight_number = x.flight_number" if with_legs else ""))
 
 
+_OVERLAY_WINDOW = timedelta(hours=8)  # how far a flight may start from its plan
+
+
+def _overlay(slots, flights):
+    """Plan against actual for one tail: give each planned leg that has begun
+    (`slots`: num, dep, arr, start) the ADS-B flight that flew it as `act`, and
+    mark that flight `used`.
+
+    Flight numbers go first, over all of the tail's legs; only what they leave
+    is paired by time (a tactical callsign hides the number), so that a leg
+    that was not flown cannot take its neighbour's flight. A flight ADS-B did
+    not see leaving (LH729 out of Shanghai) is paired by its number or not at
+    all: its start is only where reception began.
+    """
+    for by_number in (True, False):
+        for slot in slots:
+            if "act" in slot:
+                continue
+            cands = [f for f in flights
+                     if not f["used"] and abs(f["start"] - slot["start"]) <= _OVERLAY_WINDOW
+                     and (_digits(f["cs"]) == slot["num"] if by_number else f["dep"])]
+            if cands:
+                act = (cands[0] if by_number
+                       else min(cands, key=lambda f: abs(f["start"] - slot["start"])))
+                act["used"] = True
+                slot["act"] = act
+
+
+def _as_planned(slot, act):
+    """Whether the ADS-B flight `act` is the leg as planned. An end it was not
+    seen at says nothing: without an arrival (still airborne, or landed out of
+    reception) the flight number decides, without a departure the arrival."""
+    if act["arr"] is None:
+        return _digits(act["cs"]) == slot["num"]
+    return act["arr"] == slot["arr"] and act["dep"] in (slot["dep"], None)
+
+
 def _build_schedule(conn):
     """Per-airframe upcoming schedule from the latest FIS snapshot of each
     (flight_date, flight_number), grouped by tail for a Gantt timeline: every
@@ -1942,7 +1988,7 @@ def _build_schedule(conn):
     swap_rows = _q(conn, """
         SELECT flight_date, flight_number
         FROM flight_status_observations
-        WHERE found AND registration IS NOT NULL AND flight_date >= CURRENT_DATE - 1
+        WHERE found AND registration IS NOT NULL AND flight_date >= CURRENT_DATE - 2
         GROUP BY flight_date, flight_number
         HAVING COUNT(DISTINCT registration) > 1
     """)
@@ -1953,7 +1999,6 @@ def _build_schedule(conn):
         FROM flights f JOIN aircraft a ON a.icao24 = f.icao24
         WHERE a.aircraft_type = ANY(%s)
           AND f.first_seen >= NOW() - INTERVAL '40 hours'
-          AND f.departure_airport_icao IS NOT NULL
         ORDER BY a.registration, f.first_seen
     """, (list(_SCHEDULE_TYPES),))
     endpoints = _route_endpoints(conn)
@@ -1973,14 +2018,16 @@ def _build_schedule(conn):
         })
     actuals = defaultdict(list)
     for reg, legs in raw_actuals.items():
-        for leg in _stitch_phantom_legs(legs, endpoints):
+        # those not seen leaving are no half of a split, and come last
+        for leg in (_stitch_phantom_legs([l for l in legs if l["dep"]], endpoints)
+                    + [l for l in legs if not l["dep"]]):
             actuals[reg].append({
-                "cs": leg["cs"],
-                "dep": _icao_to_iata(leg["dep"]), "arr": _icao_to_iata(leg["arr"]),
+                "cs": leg["cs"], "dep": _seen_at(leg["dep"]), "arr": _seen_at(leg["arr"]),
                 "start": leg["start"], "end": leg["end"], "used": False,
             })
 
     by_reg = defaultdict(list)
+    begun = defaultdict(list)  # reg -> its legs whose planned departure is in the past
     types = {}
     icao24_by_reg = {}
     starts, ends = [], []
@@ -2002,8 +2049,14 @@ def _build_schedule(conn):
             bars = [(dep0, arr0, start, end, dep_t0, arr_t0, dur)]
         route = [bars[0][0]] + [b[1] for b in bars]
         for seg, (dep, arr, start, end, dep_t, arr_t, dur) in enumerate(bars, 1):
+            slot = {"num": fnum, "dep": dep, "arr": arr, "start": start, "leg": None}
+            if start < now_fake:
+                begun[reg].append(slot)
             if end < win_start:
-                continue  # ended before the rolling 24h window
+                # Planned to end before the rolling 24h window: not drawn. Its
+                # slot still claims its flight, which may have landed later and
+                # would show as an unplanned one.
+                continue
             starts.append(start)
             ends.append(end)
             types[reg] = _CANON_SHORT.get(atype, atype)
@@ -2022,46 +2075,41 @@ def _build_schedule(conn):
                 "pencilled": (fdate - today).days > BOOK_HORIZON_DAYS,
                 "stale": seen is not None and now_utc - seen > _LOOK_MAX_AGE and start >= now_fake,
             }
-            # Plan-vs-actual overlay for legs whose planned departure is in the past.
-            if start < now_fake:
-                window = timedelta(hours=8)
-                cands = [act for act in actuals.get(reg, [])
-                         if not act["used"] and abs(act["start"] - start) <= window]
-                # prefer an actual whose callsign matches the planned flight number
-                # (robust to tactical callsigns falling through to nearest-in-time)
-                exact = [act for act in cands if _digits(act["cs"]) == fnum]
-                best = (exact[0] if exact
-                        else min(cands, key=lambda act: abs(act["start"] - start)) if cands else None)
-                if best is None:
-                    leg["status"] = "missing"
-                else:
-                    best["used"] = True
-                    delta = round((best["start"] - start).total_seconds() / 60)
-                    leg["act"] = {
-                        "start": best["start"].isoformat(), "end": best["end"].isoformat(),
-                        "dep": best["dep"], "arr": best["arr"], "cs": best["cs"], "delta": delta,
-                    }
-                    same_num = _digits(best["cs"]) == fnum
-                    if not best["arr"]:
-                        # still airborne (no arrival yet): trust the flight number
-                        leg["status"] = "tracked" if same_num else "deviation"
-                    else:
-                        leg["status"] = ("tracked" if (best["dep"] == dep and best["arr"] == arr)
-                                         else "deviation")
+            slot["leg"] = leg
             by_reg[reg].append(leg)
 
-    # Actual legs with no matching plan (positioning, tactical, or unseeded).
+    # Plan-vs-actual overlay for the legs whose planned departure is in the past.
+    for reg, slots in begun.items():
+        _overlay(slots, actuals.get(reg, []))
+        for slot in slots:
+            leg, act = slot["leg"], slot.get("act")
+            if leg is None:
+                continue
+            if act is None:
+                leg["status"] = "missing"
+                continue
+            leg["status"] = "tracked" if _as_planned(slot, act) else "deviation"
+            leg["act"] = {
+                "start": act["start"].isoformat(), "end": act["end"].isoformat(),
+                "dep": act["dep"], "arr": act["arr"], "cs": act["cs"],
+                "delta": (round((act["start"] - slot["start"]).total_seconds() / 60)
+                          if act["dep"] else None),
+            }
+
+    # Actual legs with no matching plan (positioning, tactical, or unseeded);
+    # one not seen leaving is too little to go on.
     for reg, acts in actuals.items():
         if reg not in types:
             continue
         for act in acts:
-            if act["used"] or act["start"] >= now_fake or act["end"] < win_start:
+            if (act["used"] or not act["dep"] or act["start"] >= now_fake
+                    or act["end"] < win_start):
                 continue
             starts.append(act["start"])
             ends.append(act["end"])
             by_reg[reg].append({
                 "fl": act["cs"] or "—", "num": None, "fdate": None,
-                "dep": act["dep"], "arr": act["arr"],
+                "dep": act["dep"], "arr": act["arr"] or "?",
                 "start": act["start"].isoformat(), "end": act["end"].isoformat(),
                 "dep_t": act["start"].isoformat(), "arr_t": act["end"].isoformat(),
                 "dur": None, "seed": None, "swap": False, "lead": None, "prev": None,

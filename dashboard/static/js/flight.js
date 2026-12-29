@@ -36,16 +36,19 @@ function hold(h, reg){
   return '<div class="hold"><span class="hold__p">'+p+'%</span><p class="hold__t">chance it stays <b>'+esc(reg||'this tail')+'</b> &middot; '+label
     +'<small>'+h.lead+'d before departure &middot; based on '+basis+' (n='+h.n+')</small></p></div>';
 }
-// plan against actual, for a leg whose departure is in the past
+// plan against actual, for a leg whose departure is in the past. An end ADS-B
+// did not see (still airborne, or no reception there) is a "?"; without the
+// departure, the first time is where reception began
 function actual(leg){
   if(!leg || !['tracked','deviation','missing'].includes(leg.status)) return '';
   let h='<p class="fp-label dialog__h">Actual track (ADS-B)</p>';
   if(leg.act){
-    const dm=leg.act.delta, ds=(dm>0?'+':'')+dm+'m', dev=leg.status==='deviation';
+    const a=leg.act, dm=a.delta, ds=dm==null?'':(dm>0?'+':'')+dm+'m · ';
     h+='<dl class="spec">'
-      +row('Flew', esc(leg.act.dep)+' → '+esc(leg.act.arr)+(leg.act.cs?' · '+esc(leg.act.cs):''))
-      +row('Off / On', fmt(leg.act.start)+' → '+fmt(leg.act.end))
-      +row('vs plan', ds+(dev?' · deviation from '+esc(leg.dep)+'→'+esc(leg.arr):' · on planned route'))
+      +row('Flew', [a.dep||a.arr?(a.dep||'?')+' → '+(a.arr||'?'):'', a.cs].filter(Boolean).map(esc).join(' · '))
+      +row(a.dep?'Off / On':'Seen / On', fmt(a.start)+' → '+fmt(a.arr?a.end:null))
+      +row('vs plan', ds+(leg.status==='deviation'?'deviation from '+esc(leg.dep)+'→'+esc(leg.arr)
+        :a.dep&&a.arr?'on planned route':'matched by flight number'))
       +'</dl>';
   } else h+='<p class="empty">No ADS-B track found yet for this leg.</p>';
   return h;
