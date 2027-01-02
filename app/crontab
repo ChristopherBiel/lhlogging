@@ -26,3 +26,7 @@ PATH=/usr/local/bin:/usr/bin:/bin
 
 # Flight-routes reference — refresh callsign→route consensus weekly (Mondays 02:30 UTC)
 30 2  * * 1  root  . /etc/environment && cd /app && python -m tools.seed_flight_routes --apply >> /var/log/lhlogging/cron.log 2>&1
+
+# Group timetable — daily at 04:40 UTC, but asks for nothing unless a season is due
+# (every four weeks; a load that broke off goes on the next day). Needs AERODATABOX_KEY
+40 4  * * *  root  . /etc/environment && cd /app && python -m lhlogging.group_timetable >> /var/log/lhlogging/cron.log 2>&1

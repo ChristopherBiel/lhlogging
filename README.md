@@ -92,6 +92,7 @@ lhlogging/
 │   │   ├── positions_cleanup.py    # Daily — deletes old position snapshots
 │   │   ├── fleet_refresh.py        # Weekly — updates type data, retires decommissioned aircraft
 │   │   ├── route_enrichment.py     # Every 30 min — recovers dep/arr from callsign→route reference
+│   │   ├── group_timetable.py      # Every four weeks — which group airline flies where, per season
 │   │   └── utils.py                # Logging, retry decorator, rate limiter
 │   ├── tools/
 │   │   ├── load_airports.py        # One-off: populates airports table from OurAirports
@@ -135,6 +136,7 @@ lhlogging/
 | **airports** | Static airport lookup — ICAO code, lat/lon (from OurAirports) |
 | **fis_legs** | One row per scheduled flight from the FIS looks — operated (truth) tail, latest/first published tail, change timeline, the layout the flight is sold with; rebuilt by the collector after every run |
 | **airframe_cabin** | Cabin history per tail — each distinct seat layout / Allegris / FIS sub-type and when it was seen |
+| **group_routes** | Which airline of the Lufthansa Group flies where — flights a week, aircraft and flight numbers per timetable season, airline, hub and destination |
 | **batch_runs** | Audit trail — every job run with stats and error details |
 
 Key design decisions:
@@ -216,6 +218,7 @@ All settings are environment variables (via `.env`):
 | `OPENSKY_REQUEST_DELAY_S` | `2.0` | Delay between API calls |
 | `OPENSKY_RATELIMIT_BACKOFF_S` | `60` | Sleep time on HTTP 429 |
 | `FLIGHTAWARE_API_KEY` | *(optional)* | For `tools/eval_flightaware.py` — fleet evaluation and rebuild |
+| `AERODATABOX_KEY` | *(optional)* | For the group timetable behind `/book`'s Network tab; the free plan is enough. Without it nothing is asked and what is loaded stays |
 | `LOG_LEVEL` | `INFO` | Logging verbosity |
 
 ### Tracking Subsets
@@ -248,6 +251,7 @@ TRACK_AIRCRAFT_TYPES=
 | **Flight-Routes Seed** | Mondays at 02:30 UTC | Rebuilds the `flight_routes` callsign→route reference from a consensus of clean flights (plus curated overrides) |
 | **Flight-Status Fetch** | Every hour at :07, Europe/Berlin ([read plan](docs/flightstatus_schedule.md)) | Asks the public Lufthansa FIS feed for what has fallen due in the read plan (`flightstatus/plan.py`): the long-haul fleet pool by pool — since 2026-11-07 the 747-8 and A380 only: to D+9 (every 6 h at D+1…D+3), each flight 12 h and 3 h before it leaves a hub, the watched tails every 6 h — the most valuable first, while the feed answers, ~390 lookups a day (the A350 and 787 are not read: their pools are off). Records assigned tail, route, scheduled times, and the airframe's previous flight into `flight_status_observations` (see below) |
 | **Timetable Census** | Daily at 08:40, Europe/Berlin | Asks the feed for a sixth of the long-haul flight numbers (LH400–799) the catalog does not sweep, eight days ahead, so a flight new to the timetable is found before it flies |
+| **Group Timetable** | Daily at 04:40 UTC, mostly finds nothing due | Counts which group airline flies where, for this timetable season and the next, every four weeks (see [the group's network](#the-groups-network)) |
 
 ---
 
@@ -495,6 +499,46 @@ an upcoming departure but no known coordinates is listed under the map rather
 than dropped, which is the cue to re-run the generator (`--extra <IATA>` forces
 in a non-large field).
 
+### The group's network
+
+The rest of the site follows Lufthansa's own 747-8 and A380. The Network tab of
+`/book` is wider and coarser: every non-stop route of Lufthansa (City Airlines,
+CityLine and Air Dolomiti included), SWISS, Austrian, Brussels Airlines, ITA,
+Discover, Edelweiss and Eurowings from the group's hubs Frankfurt, Munich,
+Zurich, Vienna, Brussels and Rome. It starts as a matrix of cities against
+airlines, flights a week in each cell, or as a map with a line per route; a city
+opens its routes with flight numbers, flights a week and aircraft, the two
+seasons side by side. A city counts all its airports (Tokyo is Haneda and
+Narita), and the search takes cities, airports, codes and countries.
+
+It joins two sources. The timetable says which routes there are and how often
+they are flown; Lufthansa's flight feed says which tail flies next, for the 747-8
+and the A380 only. Under a route the feed covers, the next flights fold open with
+tail, cabin and hold rate; for every other route, and for every other airline of
+the group, no tail is known, and the page says so. A route the feed lists but the
+counted week did not have is shown as well, without a number of flights.
+
+- **Source.** The airport timetables of [AeroDataBox](https://aerodatabox.com),
+  free plan. A season is counted from one ordinary week: the one we are in from
+  its last full week *as flown*, the next from a planned week near its middle, as
+  far as the plan reaches (half a year). The view says which week it was.
+- **Cost.** A week is 84 calls or 168 units; the free plan's 400 a month pay for
+  both seasons every four weeks. A load starts only if the units left cover it,
+  and one that broke off goes on from the answers it has.
+- **Terms.** Single flights may be kept for seven days, computed figures for
+  good. So only the counts are stored, the answers are deleted once a season is
+  counted, and the view names and links the source. No timetable data belongs in
+  this (public) repository.
+- **Left out.** Flights that do not touch one of the six hubs (Eurowings from
+  Düsseldorf, SWISS from Geneva), the second leg of a flight that goes on from
+  its first stop, and the weekdays.
+
+The loader is `app/lhlogging/group_timetable.py`, the tab's data
+`dashboard/group_network.py` (both unit-tested on made-up flights), its scripts
+`dashboard/static/js/network.js` and `routemap.js`. What a city is called and
+where it lies comes from `dashboard/places.json`; regenerate it with
+`tools/build_places.py` after correcting a name there.
+
 ### Design system
 
 The dashboard is styled with **Faceplate v3.0.0** at the **project level**:
@@ -707,6 +751,26 @@ for m in 010_fis_legs 011_aircraft_serial 012_fis_legs_cabin 013_fis_legs_segmen
 done
 docker compose exec flightstatus python fetch_flightstatus.py --rebuild-legs
 ```
+
+**Group timetable (`014`).** One new table; until it is there the Network tab says
+that the timetable is not loaded yet and lists the routes with published tails.
+With `AERODATABOX_KEY` in the server's `.env` the next morning's job fills it, if
+the month still has the 336 units for both seasons. Routes counted at a desk can
+be copied in instead:
+
+```bash
+ssh user@your-server "docker exec -i lhlogging-db-1 psql -U your_db_user -d lhlogging" \
+  < db/init/014_group_routes.sql
+
+(cd app && AERODATABOX_KEY=… python3 -m lhlogging.group_timetable --season S27 \
+  --cache ../tmp/aerodatabox --csv ../tmp/group_routes_S27.csv)
+ssh user@your-server "docker exec -i lhlogging-db-1 psql -U your_db_user -d lhlogging -c \
+  'COPY group_routes (season, basis, week_start, airline, hub, dest, flights, flight_numbers, aircraft, loaded_at) FROM STDIN CSV HEADER'" \
+  < tmp/group_routes_S27.csv
+```
+
+Delete `tmp/aerodatabox` afterwards: the provider allows its answers to be kept for
+seven days.
 
 ---
 
