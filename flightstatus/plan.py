@@ -124,11 +124,16 @@ NEAR_MARKS = (timedelta(hours=3), timedelta(hours=12))   # latest mark first
 # what falls due this soon is read now, so that no run opens a session for it a
 # few minutes later; a near mark counts a read that early as its own
 SLACK = timedelta(minutes=30)
-# The feed lists a flight from about nine days before it leaves; asked earlier,
-# it says "no such flight" for a flight it lists later that day (14% of the
-# day-9 lookups at 22:00). A day nine out is asked for once the number's
-# usual departure is that close.
+# The feed lists a flight from nine days before it leaves, to the hour; asked
+# earlier, it says "no such flight" for a flight it lists later that day
+# (7 Nov - 1 Jan: 138 of 162 answers, and not one wrongly after that). A day
+# eight or nine out is asked for once the number's usual departure is that
+# close: the last flights home from America leave after midnight here.
 FEED_REACH = timedelta(days=9) - timedelta(minutes=30)
+# So "no such flight" is final once the last flight of its day is that close.
+# That one leaves at 05:40 UTC on the day after (LH459, San Francisco): final
+# from 06:00 UTC on, eight days ahead. In hours before the flight day (UTC).
+FINAL_NO_H = 9 * 24 - 30
 FLOWN_AFTER = timedelta(hours=3)     # after the arrival: ADS-B has logged it by then
 FLOWN_RETRY = timedelta(hours=12)
 FLOWN_UNTIL = timedelta(hours=72)    # the feed keeps a few days of the past
@@ -178,6 +183,12 @@ def midnight(d):
     return datetime(d.year, d.month, d.day, tzinfo=BERLIN).astimezone(timezone.utc)
 
 
+def is_final(d, at):
+    """Whether the feed's "no such flight" for flight day `d`, given at `at`,
+    is taken for good and the day not asked again (FINAL_NO_H)."""
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc) - at <= timedelta(hours=FINAL_NO_H)
+
+
 def number_pools(counts, pools=POOLS):
     """{pool: share} of the pools that flew a number's legs lately (counts:
     {pool or None: legs}), the pools with SHARE or more of them; none for a
@@ -223,7 +234,7 @@ def plan(now, days, tails, numbers, catalog=(), watched=(), idle=(), types=None,
     days     {(number, date): flight day}: what the feed has told us about the
              flight days from three days back to nine ahead, each a dict of
                answered_at  the newest answer (a flight, or "no such flight")
-               absent       that answer is "no such flight", and is trusted
+               absent       that answer is "no such flight", for good (is_final)
                found_at     the newest look that found it, and from that look:
                             tail, dep, arr, dep_utc, arr_utc (aware UTC),
                             status, prev ((number, date) of its previousFlight
@@ -264,7 +275,7 @@ def plan(now, days, tails, numbers, catalog=(), watched=(), idle=(), types=None,
             named[prev] = {"tail": fd["tail"]}
     days = {**named, **days}
     # how long after its Berlin midnight a number's flight leaves, by its
-    # newest day with a known departure (for the day nine out)
+    # newest day with a known departure (for the days eight and nine out)
     offset = {}
     for (n, d), fd in sorted(days.items(), key=lambda kv: kv[0][1]):
         if fd.get("dep_utc"):
@@ -321,10 +332,10 @@ def plan(now, days, tails, numbers, catalog=(), watched=(), idle=(), types=None,
             if lead > horizon:
                 continue
             at = now
-            if lead >= 9:
-                if n not in offset:
-                    continue
+            if lead >= 8 and n in offset:
                 at = midnight(d) + offset[n] - FEED_REACH
+            elif lead >= 9:
+                continue
             due_now(key, "new", at, pool, key, seed, T)
             continue
 

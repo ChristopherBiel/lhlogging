@@ -1719,16 +1719,17 @@ def _published(leg):
 
 # A lookup the feed answered with "no such flight" stores its (empty) answer in
 # `raw`; a blocked one stores nothing (fetch_flightstatus.parse_flight, since
-# 2026-10-13 — older rows cannot tell the two apart and are left out). Nine
-# days out the feed's window has not reached the late departures yet (14% of
-# day-9 lookups came back empty for flights that were there the next day), so
-# only an answer given within eight days counts.
+# 2026-10-13 — older rows cannot tell the two apart and are left out). The feed
+# lists a flight from nine days before it leaves, and the last of a day leaves
+# at 05:40 UTC on the day after, so only an answer given from 06:00 UTC on,
+# eight days ahead, counts (flightstatus/plan.py, FINAL_NO_H: 186 h).
 _ABSENT_SQL = """
     SELECT flight_date, flight_number FROM (
         SELECT DISTINCT ON (flight_date, flight_number) flight_date, flight_number, found
         FROM flight_status_observations
         WHERE airline = 'LH' AND flight_date >= CURRENT_DATE AND flight_date <= CURRENT_DATE + %s
-          AND (found OR (raw IS NOT NULL AND flight_date <= observed_date + 8))
+          AND (found OR (raw IS NOT NULL AND (flight_date::timestamp AT TIME ZONE 'UTC')
+                         - observed_at <= INTERVAL '186 hours'))
         ORDER BY flight_date, flight_number, observed_at DESC
     ) latest
     WHERE NOT found

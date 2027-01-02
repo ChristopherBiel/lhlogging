@@ -321,9 +321,11 @@ after its second run. Three things now bound the damage:
   weekday while that answer is its latest word. This needs the collector to
   tell an empty answer from a refused lookup, which it does from 2026-10-13
   on (`raw` = `{}`; older rows cannot be told apart and are ignored). Only an
-  answer given within eight days counts: at 22:00 the feed does not have day
-  9's late departures yet — 86% of day-9 lookups found their flight against
-  97–99.6% for days 5–8, and 32 of 34 that did not were there on a later look.
+  answer given once the feed could list the whole day counts. It lists a flight
+  from nine days before it leaves, and the last of a day leaves at 05:40 UTC on
+  the day after: so from 06:00 UTC on, eight days ahead. (Until 2027-01-02 by
+  the date alone, which lost late flights home from America:
+  docs/flightstatus_schedule.md, "When that answer is final".)
 - **A projection across the change says so.** Where a flight's latest run
   lies before the start of the season its date lies in, the card reads "from
   the timetable before Sun 25 Oct".

@@ -147,10 +147,14 @@ after a watched tail's swap queued behind them and were dropped when the feed
 shut. The near reads are few at any time: 15 due in a run on average, 33 at
 most, in those 18 hours.
 
-**Day nine.** The feed lists a flight from about nine days before it leaves;
-asked earlier, it says "no such flight" for a flight it lists later that day
-(14% of the day-9 lookups at 22:00). A day nine out is asked for once its
-number's usual departure is that close.
+**Days eight and nine.** The feed lists a flight from nine days before it
+leaves, to the hour. Asked earlier, it says "no such flight" for a flight it
+lists later that day: 138 of 162 times from 7 Nov to 1 Jan, and not once
+wrongly after that. A day eight or nine out is asked for once its number's
+usual departure is that close. Eight days out this holds for the last flights
+home from America: LH453, LH499 and LH459 leave at 01:30, 03:00 and 05:40 UTC
+on the day after their date. (Until 2 Jan 2027 only day nine waited; what that
+cost is under "No such flight, asked once" below.)
 
 **Budget.** `tools/plan_preview.py --days 4` replays the plan hour by hour on
 the production rows, as if the feed answered every read. On the rows of
@@ -376,6 +380,7 @@ changed several times and staleness statistics are meaningless across the seams:
 | 2026-10-30 | a run waits for the feed when it is shut (`door.py`) and gives way to the next slot; sweeps and the far pass read the 747-8/A380 first; a flight day answered "no such flight" is not asked again |
 | first hourly run (`batch_runs.coverage->>'plan' = 'due'`) | the read plan: pools, a run every hour, outbounds through their return legs, flown tails from ADS-B, the A350 Frankfurt not read; 747-8/A380 every 6 h at D+1..D+3 and daily to D+9, A350 Allegris daily to D+9, 787/A350 Munich daily to D+4 |
 | 2026-11-07 (the deploy) | the 747-8 and A380 only: no 787 or A350 read (their pools off, their watched tails too), and none shown; a run reads until the next is due, no 150 cap |
+| 2027-01-02 (the deploy) | "no such flight" is final only from 06:00 UTC on, eight days ahead (before: by the date alone, which lost late flights home from America); day eight waits for its departure like day nine |
 
 `tools/reassignment_timing.py --since 2026-07-21` is the honest floor for
 anything measuring coverage or staleness.
@@ -579,10 +584,26 @@ up to eight days ahead was contradicted by a later look (nine days ahead it
 can be, see "Day 9" above). So a flight day whose latest answer was "no such
 flight", given at most eight days ahead, is no longer asked by the sweeps, the
 far pass or the pulses (`answered_absent`, the same reading as the dashboard's
-`_ABSENT_SQL`); a flight the feed names as a `previousFlight` is still followed.
+`_ABSENT_SQL`), nor by the read plan since; a flight the feed names as a
+`previousFlight` is still followed.
 This needs the `raw` = `{}` marker for empty answers (2026-10-13 above): rows
 before it count as unknown, so the saving builds up over the first day of runs
 — about 200 lookups a day at the 15–29 Oct rate.
+
+**When that answer is final (2 Jan 2027).** "Not contradicted by a later look"
+proved nothing: an answer that counts ends the looking. ADS-B contradicted it.
+Asked just after 01:00 on 9, 24 and 25 December, eight days ahead by the date
+but still more than nine days before departure, the feed denied eight flights
+home: LH453, LH459 and LH499 of 17 December, LH453 and LH499 of 1 January, and
+all three of 2 January. The five due by then flew, each with the aircraft that
+had flown out. They were missing from the Schedule, and the model held their
+aircraft to be away: D-AIMB got 3% for LH458 on 2 January where about 44% was
+right. Now the answer is final from 06:00 UTC on, eight days ahead
+(`plan.is_final`): the last flight of a day leaves at 05:40 UTC on the day
+after, so by then the feed lists them all. On the answers since 26 October for
+the 747-8 and A380 numbers, the old rule took 45 flight days for good, 8 of
+them wrongly; the new one takes 34, none wrongly, at the same ~330 lookups a
+day.
 
 ```
 docker compose exec flightstatus grep -E "door:|not asked again" /var/log/lhlogging/flightstatus.log | tail

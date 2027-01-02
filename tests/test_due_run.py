@@ -192,6 +192,16 @@ class DueRun(unittest.TestCase):
         self.assertEqual([r["found"] for r in self.rows], [True, False])                 # 9716: no such flight
         self.assertEqual(self.rows[1]["raw"], "{}")
 
+    def test_no_such_flight_just_after_midnight_is_not_for_good(self):
+        # eight days ahead the feed lists the last flights home only from 06:00 UTC
+        key, days = ("459", day(8)), {}
+        no = self.fs.parse_flight({}, *key, "A388")
+        self.fs._note(days, key, no, datetime(2026, 11, 2, 0, 10, tzinfo=UTC))
+        self.assertEqual(days[key]["absent"], False)
+        self.fs._note(days, key, no, datetime(2026, 11, 2, 6, 0, tzinfo=UTC))
+        self.assertEqual(days[key]["absent"], True)
+        self.assertEqual(self.fs.due_params(NOW)["final"], self.plan.FINAL_NO_H)
+
     def test_where_a_watched_tail_went(self):
         days = {("716", day(1)): {"tail": "D-ABYN"}, ("718", day(2)): {"tail": "D-ABYA"},
                 ("720", day(3)): {"tail": "D-ABYR"}}

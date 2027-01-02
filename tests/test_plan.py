@@ -156,6 +156,33 @@ class Reads(unittest.TestCase):
         later = run(days, now=hours(3.75), quiet=False)[0]
         self.assertEqual([(w["flight_number"], w["lead"], w["why"]) for w in later], [("716", 9, "new")])
 
+    def test_a_flight_home_leaving_after_midnight_waits_until_the_feed_lists_it(self):
+        # LH459 leaves San Francisco at 05:40 UTC on the day after its date:
+        # eight days ahead it is nine days off until 05:40. Asked at 01:10, the
+        # feed denied it, and it was never asked again (17 Dec 2026)
+        def due(at, read):
+            days = full_days("459", "D-AIMH", last=7, dep_h=29 + 40 / 60, dep="SFO", arr="MUC", read=read)
+            return [(w["lead"], w["why"]) for w in run(days, now=hours(at), quiet=False)[0]]
+        self.assertEqual(due(-8.8, read=-9), [])                              # 00:12 UTC
+        self.assertEqual(due(-2.9, read=-4), [(8, "new")])                    # 06:06 UTC
+        # a number whose departure nobody knows yet is asked at once, as ever
+        self.assertIn(8, [w["lead"] for w in run({}, {"459": {"a388": 12}}, now=hours(-8.8), quiet=False)[0]])
+
+    def test_no_such_flight_is_final_once_the_feed_can_list_the_whole_day(self):
+        def at(d, h):
+            return datetime(d.year, d.month, d.day, tzinfo=UTC) + timedelta(hours=h)
+        for ahead, h, final in ((9, 23.9, False), (8, 0.2, False), (8, 5.9, False), (8, 6, True), (7, 0.2, True)):
+            self.assertEqual(plan.is_final(day(ahead), at(TODAY, h)), final, (ahead, h))
+        # the pages read the same answers by the same limit
+        self.assertIn("INTERVAL '%d hours'" % plan.FINAL_NO_H, (ROOT / "dashboard" / "app.py").read_text())
+
+    def test_a_denial_that_is_not_final_is_asked_again_a_day_later(self):
+        days = full_days("459", "D-AIMH", last=7)
+        days[("459", day(8))] = {"answered_at": hours(-23), "absent": False}
+        self.assertEqual(run(days)[0], [])
+        days[("459", day(8))]["answered_at"] = hours(-24)
+        self.assertEqual([(w["lead"], w["why"]) for w in run(days)[0]], [(8, "day")])
+
     def test_close_reads_every_six_hours_one_to_three_days_out(self):
         days = {**full_days("716", "D-ABYN", read=-6.5), **full_days("506", "D-ABPU", last=4, read=-6.5)}
         work, due = run(days, {"716": {"b748": 12}, "506": {"b787": 12}})

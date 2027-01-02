@@ -209,12 +209,6 @@ DOOR_WAIT_MIN = float(os.environ.get("FIS_DOOR_WAIT_MIN", "0"))
 DOOR_MARGIN_MIN = float(os.environ.get("FIS_DOOR_MARGIN_MIN", "3"))
 CRONTAB = os.environ.get("FIS_CRONTAB", "/etc/cron.d/flightstatus")
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
-# A flight day the feed has answered "no such flight" for is not asked again
-# (2026-10-30). 15-29 Oct: 3,620 such answers for 523 flight days, ~7 asks each,
-# and none at up to 8 days ahead was ever contradicted by a later look. Nine
-# days ahead it can be (the feed has not reached that day's late departures at
-# 22:00), so only answers given at most this many days ahead count.
-ABSENT_TRUST_DAYS = 8
 # Rotation-chain expansion: many legs (esp. westbound MUC departures) fly under
 # tactical callsigns (DLH3Y, DLH8P, …) so they never enter the ADS-B-derived
 # seed. The FIS `previousFlight` field names them, so after the seed fetch we
@@ -683,10 +677,11 @@ def existing_truth(conn: psycopg.Connection, start: date, end_exclusive: date) -
 
 def answered_absent(conn: psycopg.Connection, dates: list) -> set:
     """(flight_number, flight_date) pairs among `dates` whose latest answer from
-    the feed was "no such flight" (`raw` kept, see parse_flight), given at most
-    ABSENT_TRUST_DAYS ahead. Refused lookups are no answer and do not count; a
-    flight found later outranks the empty answer. The same reading as the
-    dashboard's _ABSENT_SQL."""
+    the feed was "no such flight" (`raw` kept, see parse_flight), for good
+    (plan.is_final). They are not asked again (2026-10-30): 15-29 Oct the feed
+    said so 3,620 times for 523 flight days, ~7 asks each. Refused lookups are
+    no answer and do not count; a flight found later outranks the empty answer.
+    The same reading as the dashboard's _ABSENT_SQL."""
     if not dates:
         return set()
     with conn.cursor() as cur:
@@ -696,12 +691,13 @@ def answered_absent(conn: psycopg.Connection, dates: list) -> set:
                 SELECT DISTINCT ON (flight_date, flight_number) flight_number, flight_date, found
                 FROM flight_status_observations
                 WHERE airline = 'LH' AND flight_date = ANY(%s)
-                  AND (found OR (raw IS NOT NULL AND flight_date <= observed_date + %s::int))
+                  AND (found OR (raw IS NOT NULL AND (flight_date::timestamp AT TIME ZONE 'UTC')
+                                 - observed_at <= %s::int * INTERVAL '1 hour'))
                 ORDER BY flight_date, flight_number, observed_at DESC
             ) latest
             WHERE NOT found
             """,
-            (list(dates), ABSENT_TRUST_DAYS),
+            (list(dates), plan.FINAL_NO_H),
         )
         return {(r[0], r[1]) for r in cur.fetchall()}
 
@@ -2145,15 +2141,17 @@ def run_census(dry_run: bool = False, everything: bool = False) -> int:
 # --- the read plan (--due) ---------------------------------------------------
 # What plan.plan needs, from the database. Parameter names: lo/hi/today the
 # plan's window (Berlin days), back the start of the POOL_DAYS look back,
-# trust ABSENT_TRUST_DAYS, types the widebody types. Run as they are by
+# final plan.FINAL_NO_H, types the widebody types. Run as they are by
 # tools/plan_preview.py too, read-only on production.
 DUE_SQL = {
-    # per flight day: the newest answer, and the newest look that found it
+    # per flight day: the newest answer ("no such flight" is absent once it is
+    # final, as plan.is_final has it), and the newest look that found it
     "days": """
         WITH answered AS (
             SELECT DISTINCT ON (flight_date, flight_number)
                    flight_date, flight_number, observed_at AS answered_at,
-                   NOT found AND flight_date <= observed_date + %(trust)s AS absent
+                   NOT found AND (flight_date::timestamp AT TIME ZONE 'UTC') - observed_at
+                       <= %(final)s::int * INTERVAL '1 hour' AS absent
             FROM flight_status_observations
             WHERE airline = 'LH' AND flight_date BETWEEN %(lo)s AND %(hi)s AND (found OR raw IS NOT NULL)
             ORDER BY flight_date, flight_number, observed_at DESC
@@ -2224,7 +2222,7 @@ DUE_SQL = {
 def due_params(now: datetime) -> dict:
     today = plan.berlin_day(now)
     return {"lo": today - timedelta(days=DUE_BACK_DAYS), "hi": today + timedelta(days=DUE_AHEAD_DAYS),
-            "today": today, "back": today - timedelta(days=POOL_DAYS), "trust": ABSENT_TRUST_DAYS,
+            "today": today, "back": today - timedelta(days=POOL_DAYS), "final": plan.FINAL_NO_H,
             "types": list(legs.WIDEBODY)}
 
 
@@ -2350,7 +2348,7 @@ def _shut_before(conn: psycopg.Connection, run_id: int, now: datetime) -> dateti
     return None
 
 
-def _note(days: dict, key: tuple, obs: dict, at: datetime, today: date) -> None:
+def _note(days: dict, key: tuple, obs: dict, at: datetime) -> None:
     """What a read told the plan's flight days (for the rest of the run)."""
     fd = days.setdefault(key, {})
     if obs["found"]:
@@ -2360,7 +2358,7 @@ def _note(days: dict, key: tuple, obs: dict, at: datetime, today: date) -> None:
                         if obs["prev_airline"] == "LH" and obs["prev_flight_number"]
                         and obs["prev_flight_date"] else None))
     elif obs["raw"] is not None:
-        fd.update(answered_at=at, absent=(key[1] - today).days <= ABSENT_TRUST_DAYS)
+        fd.update(answered_at=at, absent=plan.is_final(key[1], at))
 
 
 def _enqueue(queue: list, item: dict) -> None:
@@ -2465,7 +2463,7 @@ def _read_due(conn: psycopg.Connection, work: list, due: dict, state: dict, star
                     upserted += 1
                     read[it["pool"] or "-"][it["why"]] += 1
                     before = (days.get(key) or {}).get("tail")
-                    _note(days, key, obs, datetime.now(timezone.utc), today)
+                    _note(days, key, obs, datetime.now(timezone.utc))
                     fd = days[key]
                     if obs["found"]:
                         ok += 1
