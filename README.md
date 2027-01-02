@@ -346,7 +346,8 @@ a rebuild (`dashboard/warm.py`, the list at the end of `app.py`):
 | Book airport list | 1 day | 2.9 s |
 
 That is about ten minutes of server time a day, whatever the traffic; the
-booking model keeps its own warmer (every 9 min). JSON and pages go out
+booking model keeps its own warmer (every 9 min), and the Schedule asks it for
+a new fit when a tail has changed since the last one. JSON and pages go out
 gzipped, and the stylesheets and scripts, versioned by `?v=`, are cached for a
 year. `DASHBOARD_REFRESHER=0` turns the background rebuilds off (a request
 then rebuilds what is two rounds old), and the walk that keeps the airframe
@@ -433,7 +434,10 @@ assignment is to still hold by departure.
   thumbnail (nothing is requested from them before the click).
   Linked from every tail on `/book`, `/schedule`, `/insights` and `/fleet`.
 - **`/schedule`** — per-airframe upcoming timeline from the latest snapshot of
-  each flight, grouped by tail.
+  each flight, grouped by tail. The surer it is that a tail flies a planned
+  flight, the more solid the bar: dashed under 60%, framed up to 84%, filled
+  light from 85%, by the chance the flight's dialog gives
+  ([how well that held](docs/booking_model.md#the-schedules-steps-2027-01-01)).
 - **`/insights`** — the fleet field guide: one page per family (747-8 and
   A380; the 787 and A350 too until 2026-11-07) of the patterns that make a booking better, from the leg layer
   (the tail FIS reports as having flown each flight) over the same eight weeks

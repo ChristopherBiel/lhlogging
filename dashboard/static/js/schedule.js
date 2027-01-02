@@ -3,8 +3,9 @@
 // /api/schedule. The gantt is built as positioned boxes (a bar is a leg, its
 // length the flight's duration); a leg opens the flight dialog (flight.js).
 // The days to day 4 fill the width as they always have; the fleets read
-// further (the 747-8 and A380: to day 9, "pencilled") go on to the right, and
-// the chart scrolls sideways with the tails pinned.
+// further (the 747-8 and A380: to day 9) go on to the right, and the chart
+// scrolls sideways with the tails pinned. A planned bar is drawn by how likely
+// its tail is to fly it (leg.chance, in percent).
 (() => {
 'use strict';
 
@@ -32,6 +33,13 @@ function legDisplay(dep,arr){                   // destination-led label: arrow 
 const seen = code => code || '?';               // an airport ADS-B did not see the flight at
 const flew = (a, cs=a.cs) => a.dep||a.arr ? seen(a.dep)+'\u2192'+seen(a.arr)+(cs?' ('+cs+')':'') : cs;
 const legByKey={};                              // num|fdate -> leg, so the modal can show the actual track
+// a planned bar by Flight.step: the surer its tail, the more solid
+const LOOK=[' is-loose','',' is-sure'];
+function look(l){
+  if(l.stale) return LOOK[0];                   // a look too old to trust
+  if(l.chance!=null) return LOOK[Flight.step(l.chance)];
+  return l.pencilled ? LOOK[0] : LOOK[1];       // no model: an early plan (past day 4) is a loose one
+}
 
 async function init(){
   let d;
@@ -53,7 +61,7 @@ async function init(){
   const tf=d.window.firm ? new Date(d.window.firm).getTime() : t1;
   const wide=Math.max(1, range/Math.max(tf-t0, dayMs));
   $('gantt').style.setProperty('--k', wide.toFixed(3));
-  const pencilAt=d.window.pencil ? new Date(d.window.pencil).getTime() : null;
+  const farAt=d.window.pencil ? new Date(d.window.pencil).getTime() : null;  // the end of day 4
   const frac = ms => (ms - t0)/range;                        // 0..1 across the time area
   const oLeft = f => 'calc(var(--label) + (100% - var(--label)) * '+f+')'; // overlay coord (rows incl. label)
   const dayName = ms => new Date(ms).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
@@ -77,9 +85,6 @@ async function init(){
   ticks.forEach(m=>{ overlay+='<div class="grid-line" style="left:'+oLeft(frac(m))+'"></div>'; });
   if(d.now!=null){ const nf=frac(new Date(d.now).getTime());
     if(nf>=0&&nf<=1) overlay+='<div class="now-line" style="left:'+oLeft(nf)+'"></div>'; }
-  // the end of day 4: to its right, the pencilled days
-  const pf=pencilAt!=null ? frac(pencilAt) : null;
-  if(wide>1 && pf>0 && pf<1) overlay+='<div class="pencil-line" style="left:'+oLeft(pf)+'"></div>';
   overlay+='</div>';
   html+='<div class="gantt-rows">'+overlay;
 
@@ -116,8 +121,6 @@ async function init(){
       const width=Math.max(0.5,right-left);
       const dur=l.dur?(Math.floor(l.dur/60)+'h'+String(l.dur%60).padStart(2,'0')):'';
       const st=l.status||'planned';
-      // an early plan (past day 4) or a look too old to trust: framed dashed
-      const pen=st==='planned' && (l.pencilled || l.stale);
       // hue = aircraft type; status = a presentation class (cap / texture / tint), never a text-colour swap
       const stCls = st==='tracked'?'st-tracked' : st==='missing'?'st-missing'
         : st==='deviation'?'st-ghost' : st==='extra'?'st-extra' : 'st-planned';
@@ -131,7 +134,7 @@ async function init(){
           +'\nDep '+fmt(l.dep_t)+' ('+l.dep+')'+(l.arr_t?'\nArr '+fmt(l.arr_t)+' ('+l.arr+')':'')
           +(dur?'\nFlight '+dur:'')+'  \u00b7  '+a.type
           +(l.prev?'\nprev: '+l.prev:'')+(l.lead!=null?'\nlead: +'+l.lead+'d':'')+(l.swap?'  \u00b7  \u26a0 reassigned':'')
-          +(st==='planned' && l.pencilled?'\npencilled: past day 4, an early plan':'')
+          +(st==='planned' && l.chance!=null?'\nchance it stays '+a.reg+': '+l.chance+'%':'')
           +(st==='planned' && l.stale?'\nnot read for over 36 h':'');
         if(st==='deviation' && l.act){
           title+='\n\u26a0 planned slot \u2014 tail actually flew '+flew(l.act,'');
@@ -145,7 +148,7 @@ async function init(){
       const actAttrs = st==='extra'
         ? ' data-cs="'+(l.fl||'')+'" data-dep="'+l.dep+'" data-arr="'+l.arr+'" data-start="'+l.start+'" data-end="'+l.end+'"'
         : '';
-      html+='<div class="gantt-flight '+tc+' '+stCls+(l.swap?' is-swap':'')+(pen?' is-pencil':'')+' clk" style="left:'+left+'%;width:'+width+'%"'
+      html+='<div class="gantt-flight '+tc+' '+stCls+(l.swap?' is-swap':'')+(st==='planned'?look(l):'')+' clk" style="left:'+left+'%;width:'+width+'%"'
         +' data-dest="'+l.dep+' '+l.arr+'" data-fl="'+(l.fl||'')+'" data-num="'+(l.num||'')+'" data-fdate="'+(l.fdate||'')+'" data-seg="'+(l.seg||1)+'"'+actAttrs
         +' title="'+title.replace(/"/g,'&quot;')+'">'
         +(l.swap?'<span class="swapchip"></span>':'')
@@ -225,7 +228,8 @@ async function init(){
   $('allegchk').addEventListener('keydown', e=>{ if(e.key===' '||e.key==='Enter'){ e.preventDefault(); toggleAlleg(); } });
   applyTypes();
 
-  // From now | Days 5-9: scroll the chart to either end of the pencil line
+  // From now | Days 5-9: scroll the chart to either side of the end of day 4
+  const pf=farAt!=null ? frac(farAt) : null;
   if(wide>1 && pf>0 && pf<1){
     const sc=document.querySelector('.gantt-scroll'), btns=[...$('span').querySelectorAll('button')];
     const farX=()=>{ const lab=$('gantt').querySelector('.gantt-row .gantt-label');

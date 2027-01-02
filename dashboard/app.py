@@ -1803,13 +1803,24 @@ def _p_target(stats, target, leg, published=None, now=None):
     return fleet_sim.p_fleet(res, stats, target, leg, published=published, now=now, fleet=fleet)
 
 
-def _booking_model(conn):
+def _plan_moved(legs):
+    """Whether one of `legs` has another tail by now than in the plan the model
+    was fitted on. The clash checks and the fleet simulation read that plan:
+    right after a swap they still have the new tail on its old flight and call
+    it out of place (22% where a fit on the new plan says 43%, and 46% flew)."""
+    known = {booking_model.leg_key(l): l["latest_tail"] for l in _model_cache["ahead"]}
+    return any(known.get(booking_model.leg_key(l), l["latest_tail"]) != l["latest_tail"] for l in legs)
+
+
+def _booking_model(conn, legs=()):
     """(stats, history legs) for the booking model; (None, None) while fis_legs
     is absent. Normally served from the cache the warmer below keeps fresh;
-    callers that find it cold together wait for one fit (_model_lock)."""
+    callers that find it cold together wait for one fit (_model_lock). With
+    `legs`, a fit whose plan has other tails on them is not fresh either."""
     def fresh():
         nowts = datetime.now(timezone.utc).timestamp()
-        return _model_cache["stats"] is not None and nowts - _model_cache["ts"] < _MODEL_TTL_S
+        return (_model_cache["stats"] is not None and nowts - _model_cache["ts"] < _MODEL_TTL_S
+                and not _plan_moved(legs))
     if fresh():
         return _model_cache["stats"], _model_cache["legs"]
     with _model_lock:
@@ -1880,6 +1891,33 @@ def _hold_chip(res):
         return None
     return {"p": res["p"], "n": res["hold_n"], "basis": res["hold_kind"],
             "lead": max(int(res["lead_h"] // 24), 0), "band": res["band"]}
+
+
+def _published_hold(stats, leg):
+    """The chip for the tail published on `leg`: how likely it is to fly it. The
+    flight dialog says it, the Schedule draws it. None when no tail is."""
+    pub = _published(leg)
+    return _hold_chip(_p_target(stats, pub, leg, published=pub)) if pub else None
+
+
+def _schedule_chances(conn):
+    """{(flight_date, airline, flight_number): (tail, chance)} of the flights
+    ahead: the published tail and how likely it is to fly it, in the whole
+    percent its dialog shows. Empty without the model or on any error: the
+    Schedule then draws its bars by how far ahead they are."""
+    today = date.today()
+    try:
+        # from yesterday: a night flight home leaves on the day after its date
+        legs = _upcoming_legs(conn, date_from=today - timedelta(days=1),
+                              date_to=today + timedelta(days=_HORIZON_MAX_DAYS))
+        stats, _hist = _booking_model(conn, legs)
+    except Exception:
+        return {}
+    if stats is None:
+        return {}
+    holds = [(l, _published_hold(stats, l)) for l in legs]
+    return {(l["flight_date"], l["airline"], l["flight_number"]): (l["latest_tail"], int(h["p"] * 100 + 0.5))
+            for l, h in holds if h}
 
 
 def _target_view(res):
@@ -1979,7 +2017,8 @@ def _build_schedule(conn):
     returned. Bars are laid out on a single Frankfurt-local clock: each leg is
     anchored to its German-hub endpoint and sized by true flight duration, so
     both east- and westbound legs show their real length (no tz compression).
-    A leg ahead whose newest look is older than _LOOK_MAX_AGE is `stale`.
+    A leg ahead carries the `chance` that its tail flies it, the number its
+    dialog shows; one whose newest look is older than _LOOK_MAX_AGE is `stale`.
     """
     today = date.today()
     now_fake = datetime.now(_BERLIN).replace(tzinfo=timezone.utc)  # Berlin wall as fake-UTC
@@ -2005,6 +2044,7 @@ def _build_schedule(conn):
     endpoints = _route_endpoints(conn)
     alleg = _allegris_tails(conn)
     cabins = _cabin_configs(conn)
+    chances = _schedule_chances(conn)
 
     swapped = {(r[0], r[1]) for r in swap_rows}
 
@@ -2049,6 +2089,7 @@ def _build_schedule(conn):
                 start, end = dep_t0, (arr_t0 or dep_t0)
             bars = [(dep0, arr0, start, end, dep_t0, arr_t0, dur)]
         route = [bars[0][0]] + [b[1] for b in bars]
+        tail, chance = chances.get((fdate, airline, fnum), (None, None))
         for seg, (dep, arr, start, end, dep_t, arr_t, dur) in enumerate(bars, 1):
             slot = {"num": fnum, "dep": dep, "arr": arr, "start": start, "leg": None}
             if start < now_fake:
@@ -2072,6 +2113,8 @@ def _build_schedule(conn):
                 "lead": (fdate - today).days, "prev": f"{pa}{pn}" if pn else None,
                 "status": "planned", "act": None,
                 "seg": seg, "nseg": len(bars), "route": route,
+                # how likely this tail is to fly it, in percent
+                "chance": chance if tail == (reg or "").strip() else None,
                 # beyond the day every fleet is read to; a look too old to trust
                 "pencilled": (fdate - today).days > BOOK_HORIZON_DAYS,
                 "stale": seen is not None and now_utc - seen > _LOOK_MAX_AGE and start >= now_fake,
@@ -2267,8 +2310,7 @@ def api_schedule_flight(airline, number, fdate):
         early = False
         if mleg is not None:
             pub = _published(mleg)
-            _hold = (_hold_chip(_p_target(stats, pub, mleg, published=pub))
-                     if pub else None)
+            _hold = _published_hold(stats, mleg)
             # a tail the pages do not count as published: beyond its fleet's
             # horizon, or seen too long ago — the dialog says so, as the card did
             early = bool(reg) and pub is None and (
@@ -4017,9 +4059,10 @@ _SCHEDULE = {
         <div class="key">
           <div><b>Bars</b>
             <span><i class="k-flown"></i>flew as planned</span>
+            <span><i class="k-sure"></i>likely to hold, 85%+</span>
+            <span><i class="k-plan"></i>could still change, 60&ndash;84%</span>
+            <span><i class="k-loose"></i>often changes, under 60%</span>
             <span><i class="k-extra"></i>unplanned</span>
-            <span><i class="k-plan"></i>planned</span>
-            <span><i class="k-pencil"></i>pencilled</span>
             <span><i class="k-slot"></i>planned slot</span>
           </div>
           <div><b>Marks</b>
@@ -4029,7 +4072,7 @@ _SCHEDULE = {
         </div>
         <details class="fold">
           <summary class="fold__sum">How to read this</summary>
-          <p class="aside">Times in Frankfurt local; a bar is as long as the flight. The ink <b>NOW</b> line splits past from plan: to its <b>left</b>, solid bars are what each tail actually did (ADS-B) and a hatched bar is an unplanned flight; to the <b>right</b>, white bars framed in the type colour are the plan, and grey dashed bars are <b>planned slots</b> not yet tracked. A grey strip at the end of a bar marks a leg whose tail was <b>swapped</b>. The 747-8 and A380 are shown to <b>day 9</b>: past the dashed line at the end of day 4 the chart goes on to the right (scroll sideways, or <b>Days 5&ndash;9</b> above), and their bars there are framed dashed &mdash; <b>pencilled</b>, an early plan that changes more often (five days out, a published A380 tail flies it about three times in four, a 747-8 tail one time in four). A dashed bar nearer in has not been read for 36 hours. Your tails (the ones you planned on <a class="tail-link" href="/book">Catch a Tail</a>, remembered in this browser) are starred and grouped up top, above a dashed rule. A faint tie-line links a tail&rsquo;s out and back legs across the time it is <b>parked away from base</b>. Click a leg for details; click a tail for its airframe page.</p>
+          <p class="aside">Times in Frankfurt local; a bar is as long as the flight. The ink <b>NOW</b> line splits past from plan. To its <b>left</b>, solid bars are what each tail actually did (ADS-B), a hatched bar is an unplanned flight, and a grey dashed one a <b>planned slot</b> not yet tracked. To the <b>right</b>, the surer it is that this tail flies a planned flight, the more solid its bar: dashed under 60%, framed from 60 to 84%, filled light from 85%. Click it for the exact <b>chance</b>, worked out from how often tails published that far ahead kept their flight in the last eight weeks and from where each aircraft will be. A flight not read for 36 hours is dashed too. A grey strip at the end of a bar marks a leg whose tail was <b>swapped</b>. The chart goes on to <b>day 9</b> on the right: scroll sideways, or <b>Days 5&ndash;9</b> above. Your tails (the ones you planned on <a class="tail-link" href="/book">Catch a Tail</a>, remembered in this browser) are starred and grouped up top, above a dashed rule. A faint tie-line links a tail&rsquo;s out and back legs across the time it is <b>parked away from base</b>. Click a leg for details; click a tail for its airframe page.</p>
         </details>
       </div>
     </section>""",

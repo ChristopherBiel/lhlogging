@@ -37,15 +37,18 @@ a.gantt-label:hover{ text-decoration:underline; text-decoration-color:var(--fp-c
 .tbadge.t359{ background:var(--fp-dv-3); color:var(--fp-ink); }
 .tbadge.tother{ background:var(--fp-sage-xl); color:var(--fp-body); }
 .gantt-track{ flex:1; position:relative; height:1.375rem; background:var(--fp-surface); overflow:visible; }
-/* Per-type hue. The palette is closed and only sage and terracotta ship tint and
-   deep variants, so a bar carries its type as a saturated fill (past) or a
-   frame (future) rather than as four locally-mixed per-hue tints.
+/* Per-type hue: --_s, a saturated fill (past) or a frame (future).
    --_d is the label colour on white: the Deep variant where one exists, ink where
-   the hue is too light for small text (ochre is ~2:1 on white). One hue per
-   family: 787 variants share t789, A350 variants share t359; the badge names
-   the variant. */
-.gantt-flight.t748, .tie.t748{ --_s:var(--fp-sage);    --_d:var(--fp-sage-deep); }
-.gantt-flight.t388, .tie.t388{ --_s:var(--fp-dv-2);    --_d:var(--fp-terra-deep); }
+   the hue is too light for small text (ochre is ~2:1 on white).
+   --_t is the light fill of a planned bar whose tail is sure. The palette is
+   closed and has one for sage and terracotta only, a step of the chart ramps;
+   the other families (not shown since 2026-11-07) take the neutral surface
+   until Faceplate has theirs.
+   One hue per family: 787 variants share t789, A350 variants share t359; the
+   badge names the variant. */
+.gantt-flight{ --_t:var(--fp-surface); }
+.gantt-flight.t748, .tie.t748{ --_s:var(--fp-sage);    --_d:var(--fp-sage-deep);  --_t:var(--fp-seq-3); }
+.gantt-flight.t388, .tie.t388{ --_s:var(--fp-dv-2);    --_d:var(--fp-terra-deep); --_t:var(--fp-div-3); }
 .gantt-flight.t789, .tie.t789{ --_s:var(--fp-dv-4);    --_d:var(--fp-dv-4); }
 .gantt-flight.t359, .tie.t359{ --_s:var(--fp-dv-3);    --_d:var(--fp-ink); }
 .gantt-flight.tother, .tie.tother{ --_s:var(--fp-gray); --_d:var(--fp-body); }
@@ -78,11 +81,14 @@ a.gantt-label:hover{ text-decoration:underline; text-decoration-color:var(--fp-c
 .gantt-flight.st-extra{ background:repeating-linear-gradient(45deg,var(--_s) 0 6px,var(--fp-surface) 6px 11px); }
 .gantt-flight.st-extra .lbl{ color:var(--fp-ink); }
 
-/* FUTURE — white bar framed in the type hue on all four sides */
+/* FUTURE — framed in the type hue, and the surer that this tail flies it, the
+   more solid (leg.chance; the steps are flight.js's): dashed under 60%, or not
+   read for 36 h; framed; filled light from 85%. Flown is the full fill. */
 .gantt-flight.st-planned{ background:var(--fp-bg); border:var(--fp-keyline) solid var(--_s); }
-.gantt-flight.st-planned .lbl{ color:var(--_d); }
-/* PENCILLED — past day 4 (an early plan), or not read for 36 h: the frame dashed */
-.gantt-flight.st-planned.is-pencil{ border-style:dashed; }
+.gantt-flight.st-planned .lbl{ color:var(--fp-ink); }
+.gantt-flight.st-planned.is-loose{ border-style:dashed; }
+.gantt-flight.st-planned.is-loose .lbl{ color:var(--_d); }
+.gantt-flight.st-planned.is-sure{ background:var(--_t); }
 
 /* PLANNED SLOT — a scheduled slot not yet tracked, or one vacated by a deviation. Dashed neutral */
 .gantt-flight.st-missing, .gantt-flight.st-ghost{ background:var(--fp-bg); border:var(--fp-hairline) dashed var(--fp-gray); }
@@ -105,12 +111,6 @@ a.gantt-label:hover{ text-decoration:underline; text-decoration-color:var(--fp-c
 .now-line{ position:absolute; top:0; bottom:0; width:var(--fp-keyline); background:var(--fp-ink); z-index:6; pointer-events:none; }
 .now-line::after{ content:'NOW'; position:absolute; top:calc(-1 * var(--fp-space-3)); left:50%; transform:translateX(-50%); background:var(--fp-ink); color:var(--fp-text-inverse);
   font-family:var(--fp-font-mono); font-size:var(--fp-text-xxs); font-weight:var(--fp-heading-h2-weight); letter-spacing:var(--fp-track-label); line-height:1; padding:var(--fp-space-1); white-space:nowrap; }
-/* the end of day 4: a dashed rule down the chart, its tag above like NOW's,
-   ending at the rule (the next day's name starts there) */
-.pencil-line{ position:absolute; top:0; bottom:0; border-left:var(--fp-keyline) dashed var(--fp-ink); z-index:5; pointer-events:none; }
-.pencil-line::after{ content:'PENCILLED \2192'; position:absolute; top:calc(-1 * var(--fp-space-3)); right:0; background:var(--fp-bg); color:var(--fp-ink);
-  border:var(--fp-hairline) solid var(--fp-ink); font-family:var(--fp-font-mono); font-size:var(--fp-text-xxs); font-weight:var(--fp-heading-h2-weight);
-  letter-spacing:var(--fp-track-label); line-height:1; padding:var(--fp-space-1); white-space:nowrap; }
 /* phone: don't compact — keep the timeline wide & scroll sideways; the reg column is pinned */
 @media (max-width:640px){
   .gantt-inner{ min-width:calc(65rem * var(--k)); }
@@ -148,7 +148,8 @@ a.gantt-label:hover{ text-decoration:underline; text-decoration-color:var(--fp-c
 .key i{ display:inline-block; width:var(--fp-space-4); height:var(--fp-space-3); }
 .key .k-flown{ background:var(--fp-sage); }
 .key .k-extra{ background:repeating-linear-gradient(45deg,var(--fp-sage) 0 4px,var(--fp-surface) 4px 7px); }
+.key .k-sure{ background:var(--fp-seq-3); border:var(--fp-keyline) solid var(--fp-sage); }
 .key .k-plan{ background:var(--fp-bg); border:var(--fp-keyline) solid var(--fp-sage); }
-.key .k-pencil{ background:var(--fp-bg); border:var(--fp-keyline) dashed var(--fp-sage); }
+.key .k-loose{ background:var(--fp-bg); border:var(--fp-keyline) dashed var(--fp-sage); }
 .key .k-slot{ background:var(--fp-bg); border:var(--fp-hairline) dashed var(--fp-gray); }
 .key .k-swap{ background:linear-gradient(90deg,var(--fp-bg) 0 66%,var(--fp-dv-6) 66% 100%); border:var(--fp-keyline) solid var(--fp-sage); }

@@ -270,7 +270,7 @@ from `BOOK_HORIZON_DAYS` (4, the day every tier is read to). A tail beyond D+4
 is labelled **pencilled** on `/book`: an early plan, with its own hold rate on
 the card. The 787/A350 stay on D+4 — nothing reads their tails further out —
 and the Schedule's gantt keeps D+4 for every fleet (nine days on its axis
-would halve its scale; that is a choice still open).
+would halve its scale; since 2026-11-04 it scrolls sideways to D+9 instead).
 
 Two things the same change settles:
 
@@ -335,3 +335,37 @@ far pass at noon, and until then it was missing from their plans every morning.
 
 Not done: a projection's UTC time is its last run's shifted by whole days, so
 across the change of clocks it is an hour off (the local time is right).
+
+## The Schedule's steps (2027-01-01)
+
+The Schedule draws every planned bar by the chance that its tail flies it, the
+number the flight's dialog shows (`chance` in `/api/schedule`, in whole
+percent): dashed under 60%, framed from 60 to 84%, filled light from 85%. The
+steps and their words are `Flight.step` in `flight.js`, for the dialog and the
+bars alike. Until then a bar was dashed by its distance alone (past D+4), so a
+tail three days out looked as firm as one leaving tonight.
+
+**Do the steps keep what they say?** The served chance, fleet simulation
+included, replayed at four moments a day for the flights of December 2026 with
+only what had been read by then. (At the moment the live page's 240 chances
+were read off, the replay gives the same ones to within 3.5 points.)
+
+| Step | 747-8: said | flew | A380: said | flew |
+|---|---|---|---|---|
+| 85% and more | 95% | **90%** | 93% | **93%** |
+| 60–84% | 71% | **63%** | 69% | **63%** |
+| under 60% | 30% | **27%** | 50% | **54%** |
+
+(592–605 flights of the 747-8 per step, 217–228 of the A380.) What the 747-8 is
+short of is one week: for 6 to 48 hours out the model said 73–75% all month, and
+71, 67, 74 and 76% flew in the ordinary weeks, 55% in the week of Christmas.
+Hold rates over the last four or three weeks instead of eight move no 747-8
+step by more than two points, so the model stays as it is.
+
+**The model has to know the plan it is asked about.** Right after a collector
+run the tails shown are newer than the plan the cached model was fitted on. It
+still has a swapped tail on its old flight, calls it out of place and gives it
+22%, where a fit on the new plan says 43% and 46% flew (778 changed tails,
+every second run of 8–31 December); three bars stood in the wrong step after a
+run, on average. So the Schedule's rebuild asks for a new fit when a tail it
+shows is not the one in the model's plan (`_plan_moved` in `dashboard/app.py`).

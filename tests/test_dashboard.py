@@ -1,6 +1,6 @@
 """dashboard/app.py itself, with stand-ins for Flask and the database: what the
-Schedule makes of the plan and of what ADS-B saw, and when an aircraft page
-says its tail last flew.
+Schedule makes of the plan and of what ADS-B saw, how likely it says a tail is
+to fly, and when an aircraft page says its tail last flew.
 
     python3 -m unittest discover tests
 """
@@ -94,7 +94,7 @@ def seen(callsign, dep, arr, first, last, reg="D-ABYF"):
 
 
 class Schedule(unittest.TestCase):
-    def build(self, plans, flights):
+    def build(self, plans, flights, chances=()):
         """The page's legs as {flight: leg}, and its bars without a plan."""
         def q(conn, sql, params=None):
             if "to_regclass" in sql:
@@ -107,7 +107,8 @@ class Schedule(unittest.TestCase):
             return [p for p in plans if p[0] >= NOW.date() - timedelta(days=back)]
 
         with mock.patch.multiple(app, _q=q, datetime=_Now, date=_Today, _route_endpoints=lambda conn: {},
-                                 _allegris_tails=lambda conn: frozenset(), _cabin_configs=lambda conn: {}):
+                                 _allegris_tails=lambda conn: frozenset(), _cabin_configs=lambda conn: {},
+                                 _schedule_chances=lambda conn: dict(chances)):
             page = app._build_schedule(None)
         legs = [leg for a in page["airframes"] for leg in a["legs"]]
         return ({leg["fl"]: leg for leg in legs if leg["status"] != "extra"},
@@ -195,6 +196,91 @@ class Schedule(unittest.TestCase):
             [seen("DLH9913", "KLAX", "KSBD", "12-28 16:00", "12-28 16:26"),
              seen("DLH9866", "EDDF", "UNKN", "12-28 20:00", "12-29 06:58")])
         self.assertEqual(extra, [("DLH9913", "LAX", "KSBD"), ("DLH9866", "FRA", "?")])
+
+    def test_a_planned_flight_carries_the_chance_of_its_own_tail(self):
+        day = date(2026, 12, 30)
+        legs, _ = self.build(
+            [plan("430", "FRA-ORD", "12-30 10:50", "12-30 13:05", 555),
+             plan("431", "ORD-FRA", "12-30 15:20", "12-31 06:35", 495),
+             plan("456", "FRA-LAX", "12-31 10:15", "12-31 13:10", 715)], [],
+            {(day, "LH", "430"): ("D-ABYF", 87), (day, "LH", "431"): ("D-ABYK", 91)})
+        # LH431's is the chance of the tail it had before, LH456 has none yet
+        self.assertEqual([legs[fl]["chance"] for fl in ("LH430", "LH431", "LH456")], [87, None, None])
+
+
+class Chance(unittest.TestCase):
+    """How likely the published tail is to fly: one number for the Schedule's
+    bar and for the flight's dialog, from a model that knows the plan shown."""
+
+    DAY = date(2026, 12, 31)
+
+    @staticmethod
+    def row(day, number, tail, truth=None, seen=NOW - timedelta(hours=1)):
+        """A row of fis_legs: FRA-ORD, its tail published 100 hours before."""
+        dep = datetime(day.year, day.month, day.day, 9, 50, tzinfo=UTC)
+        return (day, "LH", number, "FRA", "ORD", dep, dep, dep, "B748", truth, False, tail, "ONTIME",
+                seen, 100.0, [[100.0, tail]], 555, None, None, None)
+
+    def setUp(self):
+        # 55 days of five tails taking turns, D-ABYT in for every sixth: 46 kept their flight
+        tails = ("D-ABYA", "D-ABYC", "D-ABYF", "D-ABYH", "D-ABYI")
+        rows = [self.row(NOW.date() - timedelta(days=n), "430", tails[n % 5], "D-ABYT" if n % 6 == 0 else tails[n % 5])
+                for n in range(1, 56)]
+        self.ahead = self.row(self.DAY, "430", "D-ABYF")
+        self.stats = app.booking_model.build_stats([app._leg_from_row(r) for r in rows], NOW)
+
+    def patched(self, **kw):
+        leg = app._leg_from_row(self.ahead)
+        return mock.patch.multiple(app, **dict(dict(
+            datetime=_Now, date=_Today, _upcoming_legs=lambda conn, **k: [leg],
+            _booking_model=lambda conn, legs=(): (self.stats, [])), **kw))
+
+    def dialog(self):
+        def q(conn, sql, params=None):
+            if sql.startswith("LEGS"):
+                return [self.ahead]
+            if "LIMIT 1" in sql:
+                return [("D-ABYF", "B748", "FRA", "ORD", at("12-31 10:50"), at("12-31 13:05"), "ONTIME",
+                         None, None, None, {}, NOW.date())]
+            return []
+        with self.patched(_q=q, _db=lambda: types.SimpleNamespace(close=lambda: None), _leg_sql=lambda conn: "LEGS",
+                          _allegris_tails=lambda conn: frozenset(), _tail_subtypes=lambda conn: {}):
+            return app.api_schedule_flight("LH", "430", self.DAY.isoformat())
+
+    def test_the_bar_and_the_dialog_say_the_same(self):
+        with self.patched():
+            chances = app._schedule_chances(None)
+        self.assertAlmostEqual(self.dialog()["hold"]["p"], 46 / 55)
+        # to the nearest percent, as the dialog writes it: a step starts at 85
+        self.assertEqual(chances, {(self.DAY, "LH", "430"): ("D-ABYF", 84)})
+
+    def test_a_tail_not_read_lately_has_no_chance(self):
+        self.ahead = self.row(self.DAY, "430", "D-ABYF", seen=NOW - timedelta(hours=40))
+        with self.patched():
+            self.assertEqual(app._schedule_chances(None), {})
+
+    def test_the_schedule_stands_without_the_model(self):
+        def gone(conn, **kw):
+            raise RuntimeError("no fis_legs")
+        with self.patched(_booking_model=lambda conn, legs=(): (None, None)):
+            self.assertEqual(app._schedule_chances(None), {})
+        with self.patched(_upcoming_legs=gone):
+            self.assertEqual(app._schedule_chances(None), {})
+
+    def test_a_swap_since_the_last_fit_asks_for_a_new_one(self):
+        before, after = (app._leg_from_row(self.row(self.DAY, "430", t)) for t in ("D-ABYF", "D-ABYK"))
+        fits = []
+
+        def fit(conn):
+            fits.append(conn)
+            app._model_cache.update(ts=NOW.timestamp(), stats="new", ahead=[after])
+            return True
+
+        with mock.patch.dict(app._model_cache, ts=NOW.timestamp(), stats="old", legs=[], ahead=[before]), \
+                mock.patch.multiple(app, datetime=_Now, _build_model=fit):
+            said = [app._booking_model(None, *legs)[0] for legs in ((), ([before],), ([after],), ([after],))]
+        self.assertEqual(said, ["old", "old", "new", "new"])
+        self.assertEqual(len(fits), 1)
 
 
 class LastFlown(unittest.TestCase):

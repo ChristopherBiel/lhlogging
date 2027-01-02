@@ -27,11 +27,15 @@ const row = (k, v) => '<div><dt>'+k+'</dt><dd>'+v+'</dd></div>';
 const head = (title, sub) => '<h2 class="dialog__title">'+title+'</h2><p class="dialog__sub">'+sub+'</p>';
 const mark = (level, html) => '<p class="fp-status state state--'+level+'">'+html+'</p>';
 
+// How sure a tail is, by its chance in whole percent: 0, 1 or 2. In words here;
+// the Schedule draws its bars by it.
+const STEPS=['often changes','could still change','likely to hold'];
+const step = p => p>=85 ? 2 : p>=60 ? 1 : 0;
+
 // How likely the published tail is to stay: the share, in words, and its basis.
 function hold(h, reg){
   if(!h) return '';
-  const p=Math.round(h.p*100);
-  const label=p>=85?'likely to hold':(p>=60?'could still change':'often changes');
+  const p=Math.round(h.p*100), label=STEPS[step(p)];
   const basis=h.basis==='route'?'this route':(h.basis==='type'?'this aircraft type':'all tracked flights');
   return '<div class="hold"><span class="hold__p">'+p+'%</span><p class="hold__t">chance it stays <b>'+esc(reg||'this tail')+'</b> &middot; '+label
     +'<small>'+h.lead+'d before departure &middot; based on '+basis+' (n='+h.n+')</small></p></div>';
@@ -122,5 +126,5 @@ function openActual(ds){
   if(ds.planfl) h+=row('Planned', esc(ds.planfl)+' '+esc(ds.plandep)+'→'+esc(ds.planarr));
   show(h+'</dl>');
 }
-return {open, openActual, close};
+return {open, openActual, close, step};
 })();
