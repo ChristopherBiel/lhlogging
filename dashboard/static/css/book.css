@@ -33,6 +33,9 @@
 .sitem .code{ font-family:var(--fp-font-mono); font-weight:var(--fp-heading-h2-weight); font-size:var(--fp-text-xs); color:var(--fp-ink); }
 .sitem .nm{ font-size:var(--fp-text-xs); color:var(--fp-body); }
 .sitem:hover, .sitem.active{ background:var(--fp-sage-xl); }
+/* cities keep their own spelling, and are longer than codes */
+.tokbox--city{ inline-size:22rem; }
+.tokbox--city input{ text-transform:none; }
 
 /* -- Badges: the type's hue (as on the schedule), the Allegris cabin, the
    First and Business seat counts ---------------------------------------------- */
@@ -46,55 +49,61 @@
 .cbadge.cf{ background:var(--fp-terra-tint); }
 .star{ color:var(--fp-ctx-ink); }
 
-/* -- The filters of the flights: the type squares are legend and control in one */
+/* -- Filters: the network's type squares are legend and control in one -------- */
 .filterbar{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--fp-space-2) var(--fp-space-3); }
 .filterbar[hidden]{ display:none; }
 .flabel{ font-family:var(--fp-font-mono); font-size:var(--fp-text-xs); letter-spacing:var(--fp-track-label); text-transform:uppercase; color:var(--fp-ctx-body); }
 .fchk{ display:inline-flex; align-items:center; gap:var(--fp-space-2); cursor:pointer; user-select:none;
   font-family:var(--fp-font-mono); font-size:var(--fp-text-xs); font-weight:var(--fp-label-weight); color:var(--fp-ctx-ink); }
 .fchk:focus-visible{ outline:var(--fp-focus-ring-width) solid var(--fp-ctx-ink); outline-offset:var(--fp-focus-ring-offset); }
-.fchk .sw{ width:var(--fp-space-3); height:var(--fp-space-3); border:var(--fp-keyline) solid var(--_c, var(--fp-ink)); background:var(--_c, var(--fp-ink)); }
-.fchk .sw.t748{ --_c:var(--fp-sage); } .fchk .sw.t388{ --_c:var(--fp-dv-2); }
-.fchk .sw.t789{ --_c:var(--fp-dv-4); } .fchk .sw.t359{ --_c:var(--fp-dv-3); }
+.sw{ --_c:var(--fp-dv-6); display:inline-block; box-sizing:border-box; width:var(--fp-space-3); height:var(--fp-space-3); border:var(--fp-keyline) solid var(--_c); background:var(--_c); }
+.sw.t748{ --_c:var(--fp-dv-1); } .sw.t388{ --_c:var(--fp-dv-2); }
 .fchk.off{ color:var(--fp-ctx-muted); }
 .fchk.off .sw{ background:transparent; }
 .fchk:hover .sw{ outline:var(--fp-keyline) solid var(--fp-gray); outline-offset:var(--fp-focus-ring-offset); }
-.filterbar .fp-seg{ background:var(--fp-bg); }
+:is(.filterbar, .filters) .fp-seg{ background:var(--fp-bg); }
 
-/* -- The map: an inline equirectangular SVG (x = lon, y = -lat), so pan and
-   zoom are just the viewBox and no tile server ever sees a visitor. A map has
-   no axis and no frame: four registration marks hold it. Marker radius and
-   label size are set in the script (CSS px inside a scaled viewBox are user
+/* -- A map (routemap.js): an inline equirectangular SVG (x = lon, y = -lat), so
+   pan and zoom are just the viewBox and no tile server ever sees a visitor. A
+   map has no axis and no frame: four registration marks hold it. Marker radius
+   and label size are set in the script (CSS px inside a scaled viewBox are user
    units); strokes do not scale. ----------------------------------------------- */
 .mapwrap{ position:relative; padding:var(--fp-space-2); }
 .maphead{ display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--fp-space-2) var(--fp-space-3); margin-bottom:var(--fp-space-3);
   font-family:var(--fp-font-mono); font-size:var(--fp-text-xs); color:var(--fp-ctx-body); }
 .maphead .pick{ font-weight:var(--fp-heading-h2-weight); color:var(--fp-ctx-ink); }
-.maphead #map-count{ margin-left:auto; }
-#map-tail{ inline-size:13rem; text-transform:uppercase; }
-#map-tail::placeholder{ text-transform:none; }
+.netright{ margin-left:auto; }
 /* figure and ground: the sea is the quiet surface, the land the sage tint */
 .mapsvg{ display:block; width:100%; height:clamp(18.75rem, 52vh, 29.375rem); touch-action:none; cursor:grab; background:var(--fp-surface); }
 /* a portrait canvas would fit the world's width into a sliver: keep the map landscape on a phone */
 @media (max-width:640px){ .mapsvg{ height:clamp(14.375rem, 62vw, 20rem); } }
 .mapsvg.grabbing{ cursor:grabbing; }
 .land{ fill:var(--fp-sage-tint); stroke:var(--fp-seq-3); stroke-width:var(--fp-hairline); vector-effect:non-scaling-stroke; }
-/* the network: arcs as wide as the legs flown (set in the script); a wide
-   invisible twin takes the pointer, so a thin line is still easy to hit */
-.rt{ fill:none; stroke:var(--fp-sage-deep); stroke-opacity:.5; stroke-linecap:round; vector-effect:non-scaling-stroke; pointer-events:none; }
-.rt.on{ stroke:var(--fp-terra); stroke-opacity:1; }
+/* the routes: arcs as wide as they are flown (set in the script), in the colour
+   of the fleet; a wide unseen twin takes the pointer, so a thin line is still
+   easy to hit. With a city picked, its routes stay and the others step back. */
+.rt{ fill:none; stroke:var(--_c, var(--fp-dv-6)); stroke-opacity:.45; stroke-linecap:round; vector-effect:non-scaling-stroke; pointer-events:none; }
+.rt.t748, .mk.t748{ --_c:var(--fp-dv-1); } .rt.t388, .mk.t388{ --_c:var(--fp-dv-2); }
+.rt.t748, .rt.t388{ stroke-opacity:.8; }
+.rt.picked{ stroke-opacity:1; }
+.rt.picked.other{ --_c:var(--fp-ink); }
+.rt.dim{ stroke-opacity:.15; }
+.rt.on{ stroke:var(--fp-ink); stroke-opacity:1; }
 .rthit{ fill:none; stroke:transparent; stroke-width:12; vector-effect:non-scaling-stroke; cursor:pointer; pointer-events:stroke; }
 .rthit:focus{ outline:none; }
 .rthit:focus-visible{ stroke:var(--fp-ink); stroke-opacity:.25; }
-.mk{ fill:var(--fp-sage); stroke:var(--fp-bg); stroke-width:var(--fp-hairline); vector-effect:non-scaling-stroke; cursor:pointer; }
-.mk:hover{ fill:var(--fp-ink); }
-.mk.sel{ fill:var(--fp-terra); stroke:var(--fp-ink); stroke-width:var(--fp-keyline); }
+.mk{ fill:var(--_c, var(--fp-sage)); stroke:var(--fp-bg); stroke-width:var(--fp-hairline); vector-effect:non-scaling-stroke; cursor:pointer; }
+.mk.other{ --_c:var(--fp-dv-6); }
+.mk.hub, .mk:hover{ fill:var(--fp-ink); }
+.mk.dim{ fill:var(--fp-bg); stroke:var(--fp-ink); }
+.mk.sel{ stroke:var(--fp-ink); stroke-width:var(--fp-keyline); }
+.mk--still{ cursor:default; }
 /* the browser's focus ring is drawn in user space and blows up with the zoom: a stroke stands in */
 .mk:focus{ outline:none; }
 .mk:focus-visible{ stroke:var(--fp-ink); stroke-width:var(--fp-keyline); }
 .mklbl{ font-family:var(--fp-font-mono); font-weight:var(--fp-heading-h2-weight); fill:var(--fp-ink); pointer-events:none;
   paint-order:stroke; stroke:var(--fp-surface); stroke-linejoin:round; }
-.mapctl{ position:absolute; top:var(--fp-space-7); right:var(--fp-space-4); display:flex; flex-direction:column; gap:var(--fp-space-1); }
+.mapctl{ position:absolute; bottom:var(--fp-space-5); right:var(--fp-space-4); display:flex; flex-direction:column; gap:var(--fp-space-1); }
 .mapctl button{ width:var(--fp-space-5); height:var(--fp-space-5); padding:0; border:var(--fp-keyline) solid var(--fp-ink); background:var(--fp-bg);
   color:var(--fp-ink); font-family:var(--fp-font-mono); font-size:var(--fp-text-sm); font-weight:var(--fp-heading-h2-weight); line-height:1; cursor:pointer; }
 .mapctl button:hover{ background:var(--fp-sage-xl); }
@@ -107,6 +116,101 @@
 .maptip b{ font-family:var(--fp-font-sans); font-size:var(--fp-text-xs); color:var(--fp-ink); }
 .maptip .d{ color:var(--fp-muted); }
 .mapnote{ margin:var(--fp-space-2) 0 0; font-size:var(--fp-text-sm); color:var(--fp-ctx-body); }
+.mapnote:empty{ display:none; }
+
+/* -- The network ----------------------------------------------------------------
+   The overview is a matrix: cities against airlines, flights a week in each
+   cell and the sequential ramp behind them, the darker the more often. Regions
+   fold. Where the airlines' names do not fit over their columns, their codes do. */
+#net-map + .net:not(:empty){ margin-top:var(--fp-space-5); }
+#net-map[hidden] + .net{ margin-top:0; }
+.netsub{ font-size:var(--fp-text-xs); color:var(--fp-ctx-muted); white-space:nowrap; }
+.netgrid td > a, .netgrid .fold__sum, .netroutes td > .mono{ margin-right:var(--fp-space-1); }   /* before a .netsub, which may wrap */
+.netgrid{ table-layout:fixed; }
+.netgrid thead th:first-child{ width:22%; white-space:normal; }        /* "From Frankfurt to" */
+.netgrid th, .netgrid td{ padding-inline:var(--fp-space-2); }
+.netgrid :is(th, td):first-child{ padding-left:0; }
+.netgrid .tight{ display:none; }
+.netgrid .region > :is(th, td){ vertical-align:baseline; padding-block:var(--fp-space-3) var(--fp-space-2); border-bottom:var(--fp-hairline) solid var(--fp-ctx-ink); font-weight:var(--fp-heading-h2-weight); }
+.netgrid .region{ cursor:pointer; }
+.netgrid .region > th{ position:static; }            /* only the airlines stay on screen */
+.netgrid .region .fold__sum{ padding-inline:0; background:none; border-width:0 0 var(--fp-keyline); }
+.netgrid .region .fold__sum[aria-expanded="true"]::before{ content:"\2212\00a0"; }
+.netgrid .region .netsub{ letter-spacing:0; text-transform:none; font-weight:var(--fp-label-weight); }
+.netgrid td > a{ color:var(--fp-ctx-ink); }
+.netgrid .sw{ width:var(--fp-space-2); height:var(--fp-space-2); margin-right:var(--fp-space-1); }
+.netgrid .lv1{ background:var(--fp-seq-1); } .netgrid .lv2{ background:var(--fp-seq-2); } .netgrid .lv3{ background:var(--fp-seq-3); }
+.netgrid .lv4{ background:var(--fp-seq-4); } .netgrid .lv5{ background:var(--fp-seq-5); }
+/* a city: the answer in a sentence, then its routes, the seasons side by side */
+.netcity + .netcity{ margin-top:var(--fp-space-6); }
+.net > .empty + .netcity{ margin-top:var(--fp-space-5); }
+.netcity > .fp-h3{ margin:0; }
+.netanswer{ margin:var(--fp-space-1) 0 var(--fp-space-3); font-size:var(--fp-text-base); line-height:var(--fp-leading); color:var(--fp-ctx-body); }
+.netanswer b{ font-weight:var(--fp-heading-h3-weight); color:var(--fp-ctx-ink); }
+/* one grid for every city, so the tables line up */
+.netroutes{ table-layout:fixed; }
+.netroutes .c-airline{ width:13%; } .netroutes .c-route{ width:23%; } .netroutes .c-flight{ width:14%; }
+.netroutes .c-week{ width:5rem; }                     /* its head needs that at any width */
+.netroute > td > span{ white-space:nowrap; }
+.netroutes b{ font-weight:var(--fp-heading-h3-weight); color:var(--fp-ctx-ink); }
+.netroutes .mono{ color:var(--fp-ctx-ink); }
+.netroute > td.mono > span{ white-space:normal; }     /* several flight numbers wrap between two */
+.netroutes .netseason{ border-bottom-width:var(--fp-hairline); }
+/* under a route whose tails are known, its next flights: a fold of the row above it */
+.netroute:has(+ .nettails) > td{ border-bottom:0; }
+.nettails > td{ padding-top:0; }
+.nettails .fold__sum{ padding-inline:0; background:none; border-width:0 0 var(--fp-keyline); }
+.nettails .fold__sum[aria-expanded="true"]::before{ content:"\2212\00a0"; }
+/* there and back side by side, where each has the room its rows need */
+.netways{ display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 27rem), 1fr)); gap:var(--fp-space-4) var(--fp-page-gutter); padding-block:var(--fp-space-3) var(--fp-space-4); }
+.netways .fp-label{ margin:0; }
+.netways tr[data-num]{ cursor:pointer; }
+.netways tr[data-num]:hover{ background:var(--fp-wash); }
+.netways tr:focus-visible{ outline:var(--fp-focus-ring-width) solid var(--fp-ctx-ink); outline-offset:calc(-1 * var(--fp-focus-ring-width)); }
+.netways .cbadge + .cbadge{ margin-left:var(--fp-space-1); }
+.netways td{ white-space:nowrap; }
+.early > td{ font-family:var(--fp-font-mono); font-size:var(--fp-text-xxs); letter-spacing:var(--fp-track-label); text-transform:uppercase; color:var(--fp-ctx-body); }
+.netmore{ margin:var(--fp-space-3) 0 0; }
+@media (max-width:1180px){
+  .netgrid .wide{ display:none; } .netgrid .tight{ display:inline; }
+  .netgrid .region .netsub{ display:none; }
+}
+/* here a route is two lines: who and where, then the seasons next to each other,
+   each under its name */
+@media (max-width:880px){
+  .netroutes > colgroup, .netroutes > thead{ display:none; }
+  .netroutes, .netroutes > tbody, .nettails, .nettails > td{ display:block; }
+  .netroute{ display:grid; grid-template-columns:2rem 1fr 2rem 1fr; gap:var(--fp-space-1) var(--fp-space-2); padding-block:var(--fp-space-3);
+    border-top:var(--fp-hairline) solid var(--fp-ctx-rule); }
+  .netroute > td, .nettails > td{ padding:0; border:0; }
+  .netroute > td:nth-child(1){ grid-column:1 / span 2; } .netroute > td:nth-child(2){ grid-column:1 / -1; grid-row:2; }
+  .netroute > td:nth-child(3){ grid-column:3 / span 2; text-align:right; }
+  .netroute > td:nth-child(n + 4){ position:relative; padding-top:var(--fp-space-4); }
+  .netroute > td[data-season]{ text-align:left; }
+  .netroute > td[data-season]::before{ content:attr(data-season); position:absolute; top:var(--fp-space-1); left:0;
+    font-family:var(--fp-font-mono); font-size:var(--fp-text-xs); color:var(--fp-ctx-body); }
+  .nettails{ padding-bottom:var(--fp-space-3); }
+  .netways{ padding-bottom:0; }
+}
+@media (max-width:760px){
+  .searchbar{ align-self:stretch; }
+  .tokbox--city{ inline-size:100%; }
+  .netright{ margin-left:0; }
+  .netways :is(th, td){ padding-inline:0 var(--fp-space-2); }
+  .netways :is(th, td):last-child{ padding-right:0; }
+  .netways th{ letter-spacing:0; }
+  .netways td{ font-size:var(--fp-text-xs); }
+  .netways .warn{ display:block; }                     /* under its tail */
+  .netgrid .netsub{ display:none; } .netgrid td > a{ margin-right:0; }
+  .netgrid thead th:first-child{ width:28%; }
+  .netgrid thead th{ letter-spacing:0; }
+  .netgrid th, .netgrid td{ padding-inline:var(--fp-space-1); }
+  .netgrid td{ font-size:var(--fp-text-xs); }
+  .netgrid td:first-child{ overflow-wrap:break-word; }
+  /* a region is a heading here: its name runs across, its sums give way */
+  .netgrid .region .netsub{ display:inline; }
+  .netgrid .region > td{ font-size:0; }
+}
 
 /* -- The flights: one row each, a hairline between; no cards ----------------- */
 .results{ display:flex; flex-direction:column; }

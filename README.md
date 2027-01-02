@@ -106,6 +106,7 @@ lhlogging/
 ├── dashboard/                      # Monitoring UI + fleet-catching pages
 │   ├── app.py                      # Flask app: / (monitor), /book, /schedule, /insights, /fleet
 │   ├── chassis.py, chassis.html    # The page every route is built on (Faceplate's chassis: top bar, lead, sections, footer)
+│   ├── group_network.py, places.json   # /book's Network tab: the group's routes by city; what each city is called and where it lies
 │   ├── leg_stats.py                # Descriptive statistics over the leg layer (/insights, /airframe)
 │   ├── monitor_stats.py            # The monitor: the collector's plan vs. its runs, hubs, fleet use
 │   ├── photos.py                   # Airframe photos: one Wikimedia Commons photo per tail, kept in the `photos` volume
@@ -405,18 +406,22 @@ assignment is to still hold by departure.
   already lists; a projection across a change of timetable says so). Each
   card says what its number rests on; the model and its benchmarks are in
   [docs/booking_model.md](docs/booking_model.md).
-  The lookup modes remain: **by tail** (every leg a registration is published
-  on), **by route**, or **by location**, each with the published tail, the
-  cabin the flight is *sold* with (First/Business seat counts, Allegris marker)
-  and hold probability. The location map has two layers: **Upcoming** (airports
-  with a published departure) and **Network** (routes flown in the last 8
-  weeks, line width = legs); both follow the type/Allegris/First filters and a
-  one-tail box, and a route line opens that route in Plan (for the tail) or
-  route mode. Tails you plan for are remembered in your browser only (no
-  accounts) and starred/pinned on `/book`, `/schedule` and `/insights`.
-  Deep-linkable: `?target=D-ABYN&dep=FRA&arr=EZE&from=…&to=…`, `?reg=D-ABYN`,
-  `?dep=FRA&arr=HND`, `?loc=KIX`, `?map=net&tail=D-ABYN`; APIs:
-  `/api/book/plan`, `/api/book/network`.
+  **By tail** lists every leg a registration is published on, with the cabin the
+  flight is *sold* with (First/Business seat counts, Allegris marker) and its
+  hold probability, and maps where that tail has flown in the last 8 weeks (line
+  width = legs; a line opens that route in Plan for the tail). Tails you plan
+  for are remembered in your browser only (no accounts) and starred/pinned on
+  `/book`, `/schedule` and `/insights`. Deep-linkable:
+  `?target=D-ABYN&dep=FRA&arr=EZE&from=…&to=…`, `?reg=D-ABYN`; APIs:
+  `/api/book/plan`, `/api/book?reg=`, `/api/book/network`.
+- **`/book`, Network** — which airline of the whole Lufthansa Group flies where,
+  this timetable season and the next ([below](#the-groups-network)), as a table
+  or a map of the same routes. From and To each take cities; a route with
+  published tails opens its next flights. Deep-linkable:
+  `?network=Tokyo,Seoul` (to), `&dep=Frankfurt` (from), `&view=map`, or
+  `?network=` for every city; the links of the former route and location modes
+  (`?dep=FRA&arr=HND`, `?loc=KIX`, `?map=net`) still open what they meant. API:
+  `/api/book/group`, and `/api/book?dep=`/`?arr=` for the flights.
 - **`/airframe/<reg>`** — one tail's profile: its cabin and hard product as
   Lufthansa's feed publishes it (seat counts, Allegris, Wi-Fi, seatback IFE,
   USB power, sub-fleet code, special livery, MSN from the OpenSky database),
@@ -490,14 +495,14 @@ in `fis_legs.segments` (migration 013). The schedule draws one bar per leg, the
 cards say "via LOS", a route search matches a stop (FRA→LOS finds LH568), and the
 map draws each leg.
 
-**Map mode note.** The `/book` world map is self-hosted: the land/border
-outline and airport coordinates are inlined in `app.py` (regenerate with
-`tools/build_book_map.py`) and served from `/book/world.json` and
-`/api/book/map`. It deliberately loads no third-party map tiles, so no external
-service sees a visitor — consistent with the Datenschutz page. An airport with
-an upcoming departure but no known coordinates is listed under the map rather
-than dropped, which is the cue to re-run the generator (`--extra <IATA>` forces
-in a non-large field).
+**Map note.** The `/book` world maps are self-hosted: the land/border outline
+is inlined in `app.py` (regenerate with `tools/build_book_map.py`) and served
+from `/book/world.json`, the airports' positions come from
+`dashboard/places.json` (`tools/build_places.py`), and
+`static/js/routemap.js` draws both. They deliberately load no third-party map
+tiles, so no external service sees a visitor — consistent with the Datenschutz
+page. An airport without a known position is listed under the map rather than
+dropped, which is the cue to add it to `AIRPORTS` in `tools/build_places.py`.
 
 ### The group's network
 

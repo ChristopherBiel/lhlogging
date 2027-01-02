@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
 """
-Regenerate the two map constants inlined in dashboard/app.py for /book map mode:
+Regenerate the basemap inlined in dashboard/app.py for the maps of /book:
 
   _WORLD_OUTLINE   land + country outlines as one SVG path
-  _AIRPORT_LL      IATA -> (lat, lon)
 
-Both are inlined rather than shipped as files because dashboard/Dockerfile
-copies app.py and nothing else (same reason _FACEPLATE_CSS lives there), and
-because a self-hosted basemap is what keeps the page from calling a tile
-server — the Datenschutz page promises no third party sees a visitor.
+It is self-hosted to keep the page from calling a tile server — the Datenschutz
+page promises no third party sees a visitor. Where the airports are is in
+dashboard/places.json (tools/build_places.py).
 
-Sources, both public domain:
+Source, public domain:
   Natural Earth 1:110m admin_0_countries  (coastlines + borders)
-  OurAirports airports.csv                (the same source tools/load_airports.py
-                                           uses; the `airports` table is keyed by
-                                           ICAO and has no IATA column to join on)
 
 The output is equirectangular by construction: x = longitude, y = -latitude, so
 the page needs no projection maths and pan/zoom is just the SVG viewBox.
@@ -22,11 +17,10 @@ the page needs no projection maths and pan/zoom is just the SVG viewBox.
 Usage:
     ./tools/build_book_map.py [--out consts.py] [--tol 0.35] [--min-area 1.2]
 
-Then paste the two blocks over the existing constants in dashboard/app.py.
-Downloads both sources to tmp/ on first run and reuses them afterwards.
+Then paste the block over the existing constant in dashboard/app.py.
+Downloads the source to tmp/ on first run and reuses it afterwards.
 """
 import argparse
-import csv
 import json
 import math
 import sys
@@ -39,7 +33,6 @@ TMP = ROOT / "tmp"
 
 NE_URL = ("https://raw.githubusercontent.com/nvkelso/natural-earth-vector/"
           "master/geojson/ne_110m_admin_0_countries.geojson")
-OA_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
 
 # No scheduled service below this, and equirectangular smears the pole across
 # the whole canvas — clip it away rather than spend pixels on it.
@@ -111,43 +104,11 @@ def build_world(geojson, tol, min_area):
     return "".join(out)
 
 
-# ── airports ──────────────────────────────────────────────────────────────
-def build_airports(csv_path, extra):
-    """Every large airport with an IATA code, plus `extra` (codes the FIS
-    network reaches that OurAirports classes smaller). Generous on purpose:
-    a new destination gets a marker without a code change."""
-    rows = {}
-    with open(csv_path, newline="") as fh:
-        for r in csv.DictReader(fh):
-            ia = (r["iata_code"] or "").strip().upper()
-            if len(ia) != 3:
-                continue
-            if not (r["type"] == "large_airport" or ia in extra):
-                continue
-            rank = (r["type"] == "large_airport", r["scheduled_service"] == "yes")
-            if ia not in rows or rank > rows[ia][0]:
-                rows[ia] = (rank, round(float(r["latitude_deg"]), 3),
-                            round(float(r["longitude_deg"]), 3))
-    return {k: (v[1], v[2]) for k, v in rows.items()}
-
-
-def emit(world, airports):
+def emit(world):
     o = ['_WORLD_OUTLINE = (']
     for ln in textwrap.wrap(world, 92, drop_whitespace=False, break_on_hyphens=False):
         o.append('    "%s"' % ln)
-    o.append(')\n\n')
-    o.append('_AIRPORT_LL = {')
-    line = "   "
-    for ia in sorted(airports):
-        lat, lon = airports[ia]
-        add = " %r: (%g, %g)," % (ia, lat, lon)
-        if len(line) + len(add) > 96:
-            o.append(line)
-            line = "   " + add
-        else:
-            line += add
-    o.append(line)
-    o.append("}")
+    o.append(')')
     return "\n".join(o)
 
 
@@ -159,24 +120,13 @@ def main():
     ap.add_argument("--min-area", type=float, default=1.2,
                     help="drop rings smaller than this, sq degrees (default 1.2)")
     ap.add_argument("--out", help="write here instead of stdout")
-    ap.add_argument("--extra", default="",
-                    help="comma-separated IATA codes to force in (non-large fields)")
     a = ap.parse_args()
 
     ne = fetch(NE_URL, "ne_110m_countries.geojson")
-    oa = fetch(OA_URL, "ourairports.csv")
-
     world = build_world(ne, a.tol, a.min_area)
-    extra = {c.strip().upper() for c in a.extra.split(",") if c.strip()}
-    airports = build_airports(oa, extra)
-    text = emit(world, airports)
+    text = emit(world)
 
-    print("world outline: %.1f KB | airports: %d"
-          % (len(world) / 1024, len(airports)), file=sys.stderr)
-    missing = sorted(extra - set(airports))
-    if missing:
-        print("WARNING: not found in OurAirports: %s" % ", ".join(missing),
-              file=sys.stderr)
+    print("world outline: %.1f KB" % (len(world) / 1024), file=sys.stderr)
     if a.out:
         Path(a.out).write_text(text)
         print("wrote %s" % a.out, file=sys.stderr)
